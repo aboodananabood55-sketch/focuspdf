@@ -83,8 +83,8 @@ svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 .note::after{content:"";width:55%;height:40%;border-top:2px solid #6b5300;border-bottom:2px solid #6b5300}
 .selbox{position:absolute;border:1.5px dashed var(--accent);pointer-events:none;z-index:4}
 .selbox .handle{position:absolute;width:14px;height:14px;right:-8px;bottom:-8px;background:#fff;border:2px solid var(--accent);border-radius:4px;pointer-events:auto;cursor:nwse-resize;touch-action:none}
-.selbox .del{position:absolute;top:-36px;right:-4px;pointer-events:auto;background:#fff;border:1px solid var(--line);border-radius:8px;width:32px;height:30px;display:flex;align-items:center;justify-content:center;cursor:pointer;color:#dc2626;box-shadow:0 2px 6px rgba(0,0,0,.12)}
-.selbox .del svg{width:17px;height:17px}
+
+
 .text-editor{position:absolute;z-index:6;border:1.5px dashed var(--accent);background:rgba(255,255,255,.6);outline:none;resize:none;overflow:hidden;padding:2px 3px;margin:0;line-height:1.3;font-family:"Segoe UI",Tahoma,"Noto Sans Arabic",Arial,sans-serif;unicode-bidi:plaintext;text-align:start}
 .note-pop{position:fixed;z-index:30;background:#fffbe6;border:1px solid #e9d27a;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.18);padding:10px;width:280px}
 .note-pop textarea{width:100%;height:130px;border:0;background:transparent;font:inherit;font-size:14.5px;resize:vertical;outline:none;unicode-bidi:plaintext;text-align:start;line-height:1.6}
@@ -98,3 +98,15 @@ svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 .modal-card{background:#fff;border-radius:16px;padding:22px;max-width:420px;width:90%;line-height:1.7}
 .modal-actions{display:flex;gap:8px;justify-content:flex-end;margin-top:10px;flex-wrap:wrap}
 @media (max-width:700px){.fname{max-width:120px}.account #acct-email{display:none}.list{grid-template-columns:1fr}}
+.tool-ul .textLayer ::selection{background:rgba(229,57,53,.22)}
+.tool-ul .page{cursor:text}
+.selmenu{position:fixed;z-index:35;display:flex;gap:2px;background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:0 6px 20px rgba(0,0,0,.16);padding:4px}
+.selmenu button{display:flex;align-items:center;gap:6px;border:0;background:none;font:inherit;font-size:13px;padding:6px 10px;border-radius:7px;cursor:pointer;color:#1f2328;white-space:nowrap}
+.selmenu button:hover{background:#eef0f3}.selmenu svg{width:16px;height:16px}
+.hlchip{display:inline-block;background:#ffe24a;border-radius:3px;padding:0 4px;font-weight:700;font-size:12px;line-height:16px}
+.selmenu u{font-weight:700}
+.seltools{position:absolute;top:-42px;left:-4px;display:flex;align-items:center;gap:4px;background:#fff;border:1px solid var(--line);border-radius:10px;padding:4px 6px;box-shadow:0 4px 14px rgba(0,0,0,.14);pointer-events:auto;white-space:nowrap}
+.seltools.below{top:auto;bottom:-44px}
+.seltools .sw{width:20px;height:20px}
+.seltools .tb{width:28px;height:26px;border:0;background:none;border-radius:7px;cursor:pointer;display:flex;align-items:center;justify-content:center;font:inherit;font-size:14px;color:#1f2328}
+.seltools .tb:hover{background:#eef0f3}.seltools .del{color:#dc2626}.seltools .del svg{width:17px;height:17px}

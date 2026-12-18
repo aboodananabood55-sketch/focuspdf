@@ -182,6 +182,21 @@ function makeAnnot(ctx, a, T, images, created) {
     bbox = bboxOf(all, 1);
     resources = { ExtGState: { GS0: { Type: 'ExtGState', CA: op, ca: op, BM: 'Multiply' } } };
     dict = { ...common, Subtype: 'Highlight', QuadPoints: quads.map((v) => +f(v)), C: [r, g, b], CA: op };
+  } else if (a.type === 'ul') {
+    if (!a.rects || !a.rects.length) return null;
+    const [r, g, b] = hexToRgb(a.color);
+    const quads = [], all = [];
+    let s = `q ${f(r)} ${f(g)} ${f(b)} rg`;
+    for (const [x0, y0, x1, y1] of a.rects) {
+      const h = y1 - y0, ly = y1 - h * 0.1, t = Math.max(0.8, h * 0.075);
+      const tl = P(x0, ly - t / 2), tr = P(x1, ly - t / 2), bl = P(x0, ly + t / 2), br = P(x1, ly + t / 2);
+      const q = [P(x0, y0), P(x1, y0), P(x0, y1), P(x1, y1)];
+      all.push(...q); quads.push(...q[0], ...q[1], ...q[2], ...q[3]);
+      s += ` ${f(tl[0])} ${f(tl[1])} m ${f(tr[0])} ${f(tr[1])} l ${f(br[0])} ${f(br[1])} l ${f(bl[0])} ${f(bl[1])} l h f`;
+    }
+    content = s + ' Q';
+    bbox = bboxOf(all, 1);
+    dict = { ...common, Subtype: 'Underline', QuadPoints: quads.map((v) => +f(v)), C: [r, g, b] };
   } else if (a.type === 'img' || a.type === 'text') {
     const img = images.get(a.type === 'img' ? a.key : 't:' + a.id);
     if (!img) return null;

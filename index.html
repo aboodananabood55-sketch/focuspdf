@@ -5,11 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>FocusPDF</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%232563eb'/%3E%3Cpath d='M18 14h20l10 10v26H18z' fill='white'/%3E%3Cpath d='M23 40l14-14 4 4-14 14h-4z' fill='%23facc15'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="style.css?v=3">
+<link rel="stylesheet" href="style.css?v=4">
 <script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/pako@2.1.0/dist/pako.min.js"></script>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
-<script type="module" src="app.js?v=3"></script>
+<script type="module" src="app.js?v=4"></script>
 </head>
 <body>
 
@@ -55,6 +55,7 @@
       <button class="tool" data-tool="pointer" title="Select (V)"><svg viewBox="0 0 24 24"><path d="M5 3l6.5 17 2.3-7.2L21 10.5z"/></svg></button>
       <button class="tool" data-tool="pen" title="Pen (P)"><svg viewBox="0 0 24 24"><path d="M16.5 3.5a2.1 2.1 0 013 3L7.5 18.5 3 20l1.5-4.5z"/></svg></button>
       <button class="tool" data-tool="hl" title="Highlight (H) — drag over text or draw"><svg viewBox="0 0 24 24"><path d="M9 11l-6 6v3h9l3-3"/><path d="M22 12l-4.6 4.6a2 2 0 01-2.8 0l-5.2-5.2a2 2 0 010-2.8L14 4"/></svg></button>
+      <button class="tool" data-tool="ul" title="Underline (U) — drag over text"><svg viewBox="0 0 24 24"><path d="M7 4v7a5 5 0 0010 0V4"/><path d="M5 20h14"/></svg></button>
       <button class="tool" data-tool="eraser" title="Eraser (E)"><svg viewBox="0 0 24 24"><path d="M7 21l-4-4a2 2 0 010-2.8L13.2 4a2 2 0 012.8 0l5 5a2 2 0 010 2.8L11 21z"/><path d="M22 21H7"/><path d="M5.5 11.5l7 7"/></svg></button>
       <button class="tool" data-tool="text" title="Text (T)"><svg viewBox="0 0 24 24"><path d="M5 7V4h14v3"/><path d="M9 20h6"/><path d="M12 4v16"/></svg></button>
       <button class="tool" data-tool="note" title="Note (N)"><svg viewBox="0 0 24 24"><path d="M15.5 3H5a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2V8.5z"/><path d="M15 3v6h6"/></svg></button>
@@ -81,6 +82,12 @@
   <input type="file" id="file-input" accept="image/*" hidden>
 </section>
 
+<div id="selmenu" class="selmenu hidden">
+  <button data-act="hl"><span class="hlchip">H</span>Highlight</button>
+  <button data-act="ul"><u>U</u>&nbsp;Underline</button>
+  <button data-act="note"><svg viewBox="0 0 24 24"><path d="M15.5 3H5a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2V8.5z"/><path d="M15 3v6h6"/></svg>Note</button>
+  <button data-act="copy"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 012-2h10"/></svg>Copy</button>
+</div>
 <div id="note-pop" class="note-pop hidden">
   <textarea id="note-text" placeholder="Write a note…"></textarea>
   <div class="note-actions"><button class="btn small danger" id="note-del">Delete</button><button class="btn small primary" id="note-ok">Done</button></div>
