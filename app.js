@@ -1,6 +1,6 @@
 import * as pdfjsLib from 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.min.mjs';
-import { CONFIG } from './config.js?v=5';
-import { hasMarker, openDoc, buildBytes, saveOpts } from './pdfio.js?v=5';
+import { CONFIG } from './config.js?v=6';
+import { hasMarker, openDoc, buildBytes, saveOpts } from './pdfio.js?v=6';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.worker.min.mjs';
 const DEMO = location.hash.startsWith('#demo');
@@ -176,6 +176,31 @@ function itemEl(f) {
   };
   return el;
 }
+
+/* ============================== Theme & eye comfort ============================== */
+let NIGHT = false;
+const PREF = { theme: localStorage.getItem('fp_theme') || 'system', warm: +(localStorage.getItem('fp_warm') || 0) };
+const darkMQ = window.matchMedia('(prefers-color-scheme: dark)');
+function applyTheme() {
+  const night = PREF.theme === 'dark' || (PREF.theme === 'system' && darkMQ.matches);
+  document.documentElement.dataset.theme = night ? 'dark' : 'light';
+  $('#warm').style.opacity = [0, 0.16, 0.28, 0.4][PREF.warm] || 0;
+  document.querySelectorAll('#settings [data-theme]').forEach((b) => b.classList.toggle('on', b.dataset.theme === PREF.theme));
+  document.querySelectorAll('#settings [data-warm]').forEach((b) => b.classList.toggle('on', +b.dataset.warm === PREF.warm));
+  if (night !== NIGHT) {
+    NIGHT = night;
+    if (typeof S !== 'undefined' && S.pages) for (const P of S.pages) { if (P.visible) renderPage(P); }
+  }
+}
+darkMQ.addEventListener('change', applyTheme);
+$('#btn-settings').onclick = (e) => { e.stopPropagation(); $('#settings').classList.toggle('hidden'); };
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#settings') && !e.target.closest('#btn-settings')) $('#settings').classList.add('hidden'); });
+$('#settings').addEventListener('click', (e) => {
+  const t = e.target.closest('[data-theme]'); const w = e.target.closest('[data-warm]');
+  if (t) { PREF.theme = t.dataset.theme; localStorage.setItem('fp_theme', PREF.theme); }
+  if (w) { PREF.warm = +w.dataset.warm; localStorage.setItem('fp_warm', PREF.warm); }
+  applyTheme();
+});
 
 /* ============================== Viewer state / tabs ============================== */
 function newDoc(id, name) {
@@ -509,7 +534,7 @@ function onIntersect(entries) {
 async function ensurePage(P) { if (!P.page) { P.page = await P.pdf.getPage(P.i + 1); P.vp = P.page.getViewport({ scale: 1 }); } return P.page; }
 
 async function renderPage(P) {
-  if (P.rendered && P.renderedScale === S.scale) return;
+  if (P.rendered && P.renderedScale === S.scale && P.night === NIGHT) return;
   if (P.rendering) { P.rerender = true; return; }
   const pdf = S.pdf;
   P.rendering = true;
@@ -526,10 +551,13 @@ async function renderPage(P) {
     const task = page.render({ canvasContext: c.getContext('2d', { alpha: false }), viewport: vp });
     P.task = task;
     await task.promise;
-    if (S.pdf !== pdf || !P.visible) { c.width = 0; return; }
-    P.el.replaceChild(c, P.canvas); P.canvas.width = 0; P.canvas = c;
-    P.dpr = dpr; P.rendered = true; P.renderedScale = scale;
-    for (const cv of [P.hlc, P.ink]) { cv.width = c.width; cv.height = c.height; }
+    const night = NIGHT;
+    let out = c;
+    if (night) { out = await nightify(c, P, scale * dpr); out.className = 'pdf'; }
+    if (S.pdf !== pdf || !P.visible) { out.width = 0; return; }
+    P.el.replaceChild(out, P.canvas); P.canvas.width = 0; P.canvas = out;
+    P.dpr = dpr; P.rendered = true; P.renderedScale = scale; P.night = night;
+    for (const cv of [P.hlc, P.ink]) { cv.width = out.width; cv.height = out.height; }
     drawPage(P);
     renderNotes(P);
     // text layer
@@ -543,6 +571,81 @@ async function renderPage(P) {
     if (P.rerender) { P.rerender = false; if (P.visible) renderPage(P); }
   }
 }
+/* ---------- night mode: invert the page, keep pictures in their real colors ---------- */
+function mmul(m, n) {
+  return [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
+}
+function unitRect(m) {
+  const pts = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([x, y]) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]);
+  const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+}
+// Rectangles (page coords at scale 1) where the page paints a picture.
+async function imageRects(P) {
+  if (P.imgRects) return P.imgRects;
+  const page = await ensurePage(P);
+  const OPS = pdfjsLib.OPS;
+  const ops = await page.getOperatorList();
+  const rects = [];
+  let ctm = P.vp.transform.slice(); const stack = [];
+  for (let i = 0; i < ops.fnArray.length; i++) {
+    const fn = ops.fnArray[i], args = ops.argsArray[i];
+    if (fn === OPS.save) stack.push(ctm);
+    else if (fn === OPS.restore) ctm = stack.pop() || ctm;
+    else if (fn === OPS.transform) ctm = mmul(ctm, args);
+    else if (fn === OPS.paintFormXObjectBegin) { stack.push(ctm); if (args[0]) ctm = mmul(ctm, args[0]); }
+    else if (fn === OPS.paintFormXObjectEnd) ctm = stack.pop() || ctm;
+    else if (fn === OPS.paintImageXObject || fn === OPS.paintInlineImageXObject || fn === OPS.paintJpegXObject) rects.push(unitRect(ctm));
+    else if (fn === OPS.paintImageXObjectRepeat) {
+      const [, sx, sy, pos] = args;
+      for (let j = 0; j < pos.length; j += 2) rects.push(unitRect(mmul(ctm, [sx, 0, 0, sy, pos[j], pos[j + 1]])));
+    } else if (fn === OPS.paintInlineImageXObjectGroup) {
+      for (const it of args[1] || []) if (it.transform) rects.push(unitRect(mmul(ctm, it.transform)));
+    }
+  }
+  P.imgRects = rects.filter((r) => r[2] - r[0] > 2 && r[3] - r[1] > 2);
+  return P.imgRects;
+}
+// Is this region a scanned/white document page rather than a real picture?
+function looksLikePaper(ctx, x, y, w, h) {
+  const step = Math.max(1, Math.floor(Math.sqrt((w * h) / 6000)));
+  const d = ctx.getImageData(x, y, w, h).data;
+  let n = 0, bright = 0, colorful = 0;
+  for (let yy = 0; yy < h; yy += step) for (let xx = 0; xx < w; xx += step) {
+    const i = (yy * w + xx) * 4; const r = d[i], g = d[i + 1], b = d[i + 2];
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+    n++; if (mn > 200) bright++; if (mx - mn > 60) colorful++;
+  }
+  return n && bright / n > 0.55 && colorful / n < 0.12;
+}
+async function nightify(c, P, k) {
+  let rects = [];
+  try { rects = await imageRects(P); } catch (e) { console.warn('image scan', e); }
+  const n = document.createElement('canvas'); n.width = c.width; n.height = c.height;
+  const x = n.getContext('2d', { alpha: false });
+  x.filter = 'invert(0.9) hue-rotate(180deg)'; x.drawImage(c, 0, 0); x.filter = 'none';
+  const src = c.getContext('2d', { willReadFrequently: true });
+  const pageArea = P.w * P.h;
+  for (const r of rects) {
+    const sx = Math.max(0, Math.floor(r[0] * k)), sy = Math.max(0, Math.floor(r[1] * k));
+    const sw = Math.min(c.width, Math.ceil(r[2] * k)) - sx, sh = Math.min(c.height, Math.ceil(r[3] * k)) - sy;
+    if (sw <= 0 || sh <= 0) continue;
+    const big = ((r[2] - r[0]) * (r[3] - r[1])) / pageArea > 0.6;
+    if (big && looksLikePaper(src, sx, sy, sw, sh)) continue; // scanned page: keep it dark so it's readable
+    x.drawImage(c, sx, sy, sw, sh, sx, sy, sw, sh);
+  }
+  c.width = 0;
+  return n;
+}
+function inkColor(hex) {
+  if (!NIGHT) return hex;
+  const h = hex.replace('#', ''); const r = parseInt(h.substr(0, 2), 16), g = parseInt(h.substr(2, 2), 16), b = parseInt(h.substr(4, 2), 16);
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+  if (mx - mn > 60) return hex;            // real colors stay as they are
+  const v = 255 - Math.round((r + g + b) / 3); // black <-> white
+  return `rgb(${v},${v},${v})`;
+}
+
 function unrenderPage(P) {
   if (!P.rendered) return;
   P.rendered = false; P.canvas.width = 0; P.hlc.width = 0; P.ink.width = 0; P.text.innerHTML = ''; P.notes.innerHTML = '';
@@ -595,7 +698,7 @@ function drawPage(P) {
 function drawAnnot(ctx, a) {
   ctx.save();
   if (a.type === 'ink' || a.type === 'hl') {
-    ctx.strokeStyle = a.color; ctx.lineWidth = a.width; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.strokeStyle = a.type === 'ink' ? inkColor(a.color) : a.color; ctx.lineWidth = a.width; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     ctx.globalAlpha = a.type === 'hl' ? (a.opacity || 0.55) * 1.15 : 1;
     const p = a.points; ctx.beginPath(); ctx.moveTo(p[0][0], p[0][1]);
     if (p.length === 1) ctx.lineTo(p[0][0] + 0.05, p[0][1]);
@@ -605,14 +708,14 @@ function drawAnnot(ctx, a) {
     ctx.fillStyle = a.color; ctx.globalAlpha = (a.opacity || 0.55) * 1.15;
     for (const [x0, y0, x1, y1] of a.rects) ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
   } else if (a.type === 'ul') {
-    ctx.fillStyle = a.color;
+    ctx.fillStyle = inkColor(a.color);
     for (const [x0, y0, x1, y1] of a.rects) { const [ly, t] = ulLine(y0, y1); ctx.fillRect(x0, ly - t / 2, x1 - x0, t); }
   } else if (a.type === 'img') {
     const im = S.images.get(a.key);
     if (im && im.bmp) ctx.drawImage(im.bmp, a.x, a.y, a.w, a.h);
     else { ctx.fillStyle = '#eee'; ctx.fillRect(a.x, a.y, a.w, a.h); }
   } else if (a.type === 'text') {
-    drawTextBox(ctx, a);
+    drawTextBox(ctx, NIGHT ? { ...a, color: inkColor(a.color) } : a);
   }
   ctx.restore();
 }
@@ -1301,6 +1404,7 @@ async function openDemo() {
 window.__reopenSaved = async () => { const b = window.__lastSave; resetDoc(S); S.loading = true; try { await loadBytes(b, ++S.loadToken); } finally { S.loading = false; S.loaded = true; } };
 window.__openFile = openFile; window.__closeTab = (i) => closeTab(DOCS[i]); window.__DOCS = DOCS;
 
+applyTheme();
 if (!DEMO && (!CONFIG.CLIENT_ID || CONFIG.CLIENT_ID.startsWith('PASTE'))) {
   show('login'); $('#btn-login').disabled = true; $('#login-msg').textContent = 'Client ID is missing in config.js';
 } else route();

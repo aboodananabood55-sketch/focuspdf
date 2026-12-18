@@ -128,3 +128,32 @@ svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 .tab-new{border:0;background:none;width:30px;height:30px;border-radius:8px;cursor:pointer;display:flex;align-items:center;justify-content:center;color:#374151;margin-bottom:1px;flex:none}
 .tab-new:hover{background:#d8dce3}.tab-new svg{width:17px;height:17px}
 .tabbar-tabs .ftab{width:210px;min-width:70px;flex:0 1 210px}
+.settings-btn{margin-left:auto}
+.settings{position:fixed;top:40px;right:8px;z-index:45;background:var(--card,#fff);color:var(--text);border:1px solid var(--line);border-radius:14px;box-shadow:0 10px 30px rgba(0,0,0,.18);padding:14px;width:300px}
+.set-title{font-weight:600;font-size:13px;margin:4px 0 8px}
+.set-note{font-size:12px;color:var(--muted);margin:6px 0 12px;line-height:1.5}
+.seg{display:flex;background:var(--bg);border-radius:10px;padding:3px;gap:2px;margin-bottom:6px}
+.seg button{flex:1;border:0;background:none;font:inherit;font-size:13px;padding:7px 0;border-radius:8px;cursor:pointer;color:var(--text)}
+.seg button.on{background:var(--card,#fff);box-shadow:0 1px 3px rgba(0,0,0,.15);font-weight:600}
+.warm{position:fixed;inset:0;pointer-events:none;z-index:9999;background:rgb(255,140,30);mix-blend-mode:multiply;opacity:0;transition:opacity .3s}
+
+/* ---------- dark theme ---------- */
+[data-theme=dark]{--bg:#1b1d21;--line:#33373e;--text:#e6e8eb;--muted:#9aa1ab;--pages:#121316;--card:#24272c;color-scheme:dark}
+[data-theme=dark] body{background:var(--bg);color:var(--text)}
+[data-theme=dark] .login-card,[data-theme=dark] .topbar,[data-theme=dark] .tabs,[data-theme=dark] .toolbar,[data-theme=dark] .item,[data-theme=dark] .modal-card,[data-theme=dark] .selmenu,[data-theme=dark] .seltools,[data-theme=dark] .btn{background:var(--card);color:var(--text);border-color:var(--line)}
+[data-theme=dark] .icon-btn,[data-theme=dark] .tool,[data-theme=dark] .selmenu button,[data-theme=dark] .seltools .tb,[data-theme=dark] .tab-new{color:#d3d7dd}
+[data-theme=dark] .icon-btn:hover,[data-theme=dark] .tool:hover,[data-theme=dark] .selmenu button:hover,[data-theme=dark] .seltools .tb:hover,[data-theme=dark] .zoomval:hover{background:#30343b}
+[data-theme=dark] .tool.active,[data-theme=dark] .wd.active{background:#1e3a6e;color:#9cc0ff}
+[data-theme=dark] .wd span{background:#d3d7dd}
+[data-theme=dark] .zoomval,[data-theme=dark] .pageno input{color:var(--text);background:transparent}
+[data-theme=dark] .tabbar{background:#141518;border-color:var(--line)}
+[data-theme=dark] .ftab{color:#b8bec7}[data-theme=dark] .ftab:hover,[data-theme=dark] .tab-new:hover{background:#26292f}
+[data-theme=dark] .ftab.active{background:var(--card);color:#fff}
+[data-theme=dark] .ftab .tclose{color:#9aa1ab}[data-theme=dark] .ftab .tclose:hover{background:#3a3f47;color:#fff}
+[data-theme=dark] .page{background:#1a1a1a;box-shadow:0 1px 6px rgba(0,0,0,.6)}
+[data-theme=dark] .page canvas.hlc{mix-blend-mode:screen}
+[data-theme=dark] .text-editor{background:rgba(30,30,30,.6)}
+[data-theme=dark] .banner{background:#3a2f17;border-color:#5c4a22;color:#f3e2bb}
+[data-theme=dark] .loading{background:rgba(18,19,22,.85)}
+[data-theme=dark] .item .ic.pdf{background:#4a1f1f;color:#ff8a8a}[data-theme=dark] .item .ic.folder{background:#1e2c4a;color:#8fb3ff}
+[data-theme=dark] .sw{border-color:var(--card)}
