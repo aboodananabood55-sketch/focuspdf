@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ar" dir="rtl">
+<html lang="en" dir="ltr">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -20,8 +20,8 @@
       <svg viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#2563eb"/><path d="M18 14h20l10 10v26H18z" fill="#fff"/><path d="M23 40l14-14 4 4-14 14h-4z" fill="#facc15"/></svg>
     </div>
     <h1>FocusPDF</h1>
-    <p>عارض PDF خاص فيك، مربوط بدرايفك، والحفظ تلقائي على نفس الملف.</p>
-    <button id="btn-login" class="btn primary big">الدخول بحساب جوجل</button>
+    <p>Your private PDF viewer for Google Drive. Changes save automatically to the same file.</p>
+    <button id="btn-login" class="btn primary big">Sign in with Google</button>
     <p id="login-msg" class="muted small"></p>
   </div>
 </section>
@@ -30,48 +30,48 @@
 <section id="browser" class="screen hidden">
   <header class="topbar">
     <div class="brand"><svg viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#2563eb"/><path d="M18 14h20l10 10v26H18z" fill="#fff"/><path d="M23 40l14-14 4 4-14 14h-4z" fill="#facc15"/></svg><span>FocusPDF</span></div>
-    <div class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input id="search" type="search" placeholder="ابحث بملفات الدرايف…"></div>
-    <div class="account"><span id="acct-email" class="muted small"></span><button id="btn-logout" class="icon-btn" title="تسجيل الخروج"><svg viewBox="0 0 24 24"><path d="M15 4h4v16h-4"/><path d="M10 17l-5-5 5-5"/><path d="M5 12h11"/></svg></button></div>
+    <div class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input id="search" type="search" placeholder="Search Drive…"></div>
+    <div class="account"><span id="acct-email" class="muted small"></span><button id="btn-logout" class="icon-btn" title="Sign out"><svg viewBox="0 0 24 24"><path d="M15 4h4v16h-4"/><path d="M10 17l-5-5 5-5"/><path d="M5 12h11"/></svg></button></div>
   </header>
   <nav class="tabs">
-    <button data-tab="recent" class="tab">الأخيرة</button>
-    <button data-tab="drive" class="tab">ملفاتي</button>
-    <button data-tab="shared" class="tab">مشترك معي</button>
+    <button data-tab="recent" class="tab">Recent</button>
+    <button data-tab="drive" class="tab">My Drive</button>
+    <button data-tab="shared" class="tab">Shared with me</button>
   </nav>
   <div id="crumbs" class="crumbs"></div>
   <div id="list" class="list"></div>
-  <div id="list-more" class="center hidden"><button class="btn" id="btn-more">عرض المزيد</button></div>
+  <div id="list-more" class="center hidden"><button class="btn" id="btn-more">Load more</button></div>
 </section>
 
 <!-- Viewer -->
 <section id="viewer" class="screen hidden">
   <header class="toolbar" id="toolbar">
     <div class="tb-group">
-      <button class="icon-btn" id="btn-back" title="رجوع للملفات"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
+      <button class="icon-btn" id="btn-back" title="Back to files"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
       <div class="fname" id="fname"></div>
       <button class="status" id="status"></button>
     </div>
     <div class="tb-group tools" id="tools">
-      <button class="tool" data-tool="pointer" title="مؤشر / تحديد (V)"><svg viewBox="0 0 24 24"><path d="M5 3l6.5 17 2.3-7.2L21 10.5z"/></svg></button>
-      <button class="tool" data-tool="pen" title="قلم (P)"><svg viewBox="0 0 24 24"><path d="M16.5 3.5a2.1 2.1 0 013 3L7.5 18.5 3 20l1.5-4.5z"/></svg></button>
-      <button class="tool" data-tool="hl" title="هايلايت (H) — اسحب على النص أو ارسم"><svg viewBox="0 0 24 24"><path d="M9 11l-6 6v3h9l3-3"/><path d="M22 12l-4.6 4.6a2 2 0 01-2.8 0l-5.2-5.2a2 2 0 010-2.8L14 4"/></svg></button>
-      <button class="tool" data-tool="eraser" title="ممحاة (E)"><svg viewBox="0 0 24 24"><path d="M7 21l-4-4a2 2 0 010-2.8L13.2 4a2 2 0 012.8 0l5 5a2 2 0 010 2.8L11 21z"/><path d="M22 21H7"/><path d="M5.5 11.5l7 7"/></svg></button>
-      <button class="tool" data-tool="text" title="نص (T)"><svg viewBox="0 0 24 24"><path d="M5 7V4h14v3"/><path d="M9 20h6"/><path d="M12 4v16"/></svg></button>
-      <button class="tool" data-tool="note" title="نوت (N)"><svg viewBox="0 0 24 24"><path d="M15.5 3H5a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2V8.5z"/><path d="M15 3v6h6"/></svg></button>
-      <button class="icon-btn" id="btn-image" title="إدراج صورة (أو الصق Ctrl+V)"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="M21 15l-3.1-3.1a2 2 0 00-2.8 0L6 21"/></svg></button>
+      <button class="tool" data-tool="pointer" title="Select (V)"><svg viewBox="0 0 24 24"><path d="M5 3l6.5 17 2.3-7.2L21 10.5z"/></svg></button>
+      <button class="tool" data-tool="pen" title="Pen (P)"><svg viewBox="0 0 24 24"><path d="M16.5 3.5a2.1 2.1 0 013 3L7.5 18.5 3 20l1.5-4.5z"/></svg></button>
+      <button class="tool" data-tool="hl" title="Highlight (H) — drag over text or draw"><svg viewBox="0 0 24 24"><path d="M9 11l-6 6v3h9l3-3"/><path d="M22 12l-4.6 4.6a2 2 0 01-2.8 0l-5.2-5.2a2 2 0 010-2.8L14 4"/></svg></button>
+      <button class="tool" data-tool="eraser" title="Eraser (E)"><svg viewBox="0 0 24 24"><path d="M7 21l-4-4a2 2 0 010-2.8L13.2 4a2 2 0 012.8 0l5 5a2 2 0 010 2.8L11 21z"/><path d="M22 21H7"/><path d="M5.5 11.5l7 7"/></svg></button>
+      <button class="tool" data-tool="text" title="Text (T)"><svg viewBox="0 0 24 24"><path d="M5 7V4h14v3"/><path d="M9 20h6"/><path d="M12 4v16"/></svg></button>
+      <button class="tool" data-tool="note" title="Note (N)"><svg viewBox="0 0 24 24"><path d="M15.5 3H5a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2V8.5z"/><path d="M15 3v6h6"/></svg></button>
+      <button class="icon-btn" id="btn-image" title="Insert image (or paste with Ctrl+V)"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="M21 15l-3.1-3.1a2 2 0 00-2.8 0L6 21"/></svg></button>
     </div>
     <div class="tb-group" id="style-group">
       <div class="swatches" id="swatches"></div>
       <div class="widths" id="widths"></div>
     </div>
     <div class="tb-group">
-      <button class="icon-btn" id="btn-undo" title="تراجع (Ctrl+Z)"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 010 11H11"/></svg></button>
-      <button class="icon-btn" id="btn-redo" title="إعادة (Ctrl+Y)"><svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 000 11H13"/></svg></button>
+      <button class="icon-btn" id="btn-undo" title="Undo (Ctrl+Z)"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 010 11H11"/></svg></button>
+      <button class="icon-btn" id="btn-redo" title="Redo (Ctrl+Y)"><svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 000 11H13"/></svg></button>
     </div>
     <div class="tb-group zoom">
-      <button class="icon-btn" id="btn-zout" title="تصغير"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
-      <button class="zoomval" id="zoomval" title="ملء العرض"></button>
-      <button class="icon-btn" id="btn-zin" title="تكبير"><svg viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button>
+      <button class="icon-btn" id="btn-zout" title="Zoom out"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+      <button class="zoomval" id="zoomval" title="Fit width"></button>
+      <button class="icon-btn" id="btn-zin" title="Zoom in"><svg viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button>
       <div class="pageno"><input id="pageinput" inputmode="numeric"><span id="pagecount"></span></div>
     </div>
   </header>
@@ -82,8 +82,8 @@
 </section>
 
 <div id="note-pop" class="note-pop hidden">
-  <textarea id="note-text" placeholder="اكتب ملاحظتك…"></textarea>
-  <div class="note-actions"><button class="btn small danger" id="note-del">حذف</button><button class="btn small primary" id="note-ok">تم</button></div>
+  <textarea id="note-text" placeholder="Write a note…"></textarea>
+  <div class="note-actions"><button class="btn small danger" id="note-del">Delete</button><button class="btn small primary" id="note-ok">Done</button></div>
 </div>
 <div id="toast" class="toast hidden"></div>
 <div id="modal" class="modal hidden"><div class="modal-card"><p id="modal-text"></p><div class="modal-actions" id="modal-actions"></div></div></div>

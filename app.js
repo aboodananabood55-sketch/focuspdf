@@ -25,7 +25,7 @@ function modal(text, buttons) {
   });
 }
 function fmtSize(n) { n = +n || 0; if (n < 1024) return n + ' B'; if (n < 1048576) return (n / 1024).toFixed(0) + ' KB'; return (n / 1048576).toFixed(1) + ' MB'; }
-function fmtDate(s) { if (!s) return ''; const d = new Date(s); return d.toLocaleDateString('ar', { day: 'numeric', month: 'short', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' }); }
+function fmtDate(s) { if (!s) return ''; const d = new Date(s); return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' }); }
 function esc(s) { return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 
 /* ============================== Auth ============================== */
@@ -74,7 +74,7 @@ async function gfetch(url, opts = {}) {
 }
 
 /* ============================== Router ============================== */
-const B = { tab: 'recent', folderStack: [{ id: 'root', name: 'ملفاتي' }], next: null, q: '' };
+const B = { tab: 'recent', folderStack: [{ id: 'root', name: 'My Drive' }], next: null, q: '' };
 async function route() {
   const h = location.hash;
   if (DEMO) { return openDemo(); }
@@ -92,7 +92,7 @@ window.addEventListener('hashchange', route);
 function showLogin() {
   show('login');
   const email = localStorage.getItem('fp_email');
-  $('#btn-login').textContent = email ? 'متابعة كـ ' + email : 'الدخول بحساب جوجل';
+  $('#btn-login').textContent = email ? 'Continue as ' + email : 'Sign in with Google';
   $('#login-msg').textContent = '';
 }
 $('#btn-login').onclick = async () => {
@@ -100,7 +100,7 @@ $('#btn-login').onclick = async () => {
     await requestToken(localStorage.getItem('fp_email') ? '' : 'consent');
     await loadAbout();
     route();
-  } catch (e) { $('#login-msg').textContent = 'ما زبط الدخول (' + e.message + '). جرب كمان مرة.'; }
+  } catch (e) { $('#login-msg').textContent = 'Sign-in failed (' + e.message + '). Please try again.'; }
 };
 $('#btn-logout').onclick = () => {
   if (auth.token && window.google) google.accounts.oauth2.revoke(auth.token, () => {});
@@ -126,7 +126,7 @@ $('#btn-more').onclick = () => loadList(true);
 async function loadList(more = false) {
   document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', !B.q && t.dataset.tab === B.tab));
   const list = $('#list');
-  if (!more) { list.innerHTML = '<div class="empty">جاري التحميل…</div>'; B.next = null; }
+  if (!more) { list.innerHTML = '<div class="empty">Loading…</div>'; B.next = null; }
   let q, orderBy;
   if (B.q) { q = `name contains '${B.q.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}' and trashed=false and ${TYPES}`; orderBy = 'modifiedTime desc'; }
   else if (B.tab === 'recent') { q = "mimeType='application/pdf' and trashed=false"; orderBy = 'viewedByMeTime desc'; }
@@ -140,20 +140,20 @@ async function loadList(more = false) {
     if (!more) list.innerHTML = '';
     B.next = r.nextPageToken || null;
     $('#list-more').classList.toggle('hidden', !B.next);
-    if (!r.files.length && !more) list.innerHTML = '<div class="empty">ما في ملفات PDF هون</div>';
+    if (!r.files.length && !more) list.innerHTML = '<div class="empty">No PDF files here</div>';
     for (const f of r.files) list.appendChild(itemEl(f));
   } catch (e) {
     if (e instanceof AuthError) return showLogin();
-    list.innerHTML = `<div class="empty">صار خطأ: ${esc(e.message)}</div>`;
+    list.innerHTML = `<div class="empty">Error: ${esc(e.message)}</div>`;
   }
 }
 function renderCrumbs() {
   const c = $('#crumbs');
-  if (B.q) { c.textContent = 'نتائج البحث عن: ' + B.q; return; }
+  if (B.q) { c.textContent = 'Search results for: ' + B.q; return; }
   if (B.tab !== 'drive') { c.textContent = ''; return; }
   c.innerHTML = '';
   B.folderStack.forEach((f, i) => {
-    if (i) c.appendChild(document.createTextNode(' ‹ '));
+    if (i) c.appendChild(document.createTextNode(' › '));
     const a = document.createElement('a'); a.textContent = f.name;
     a.onclick = () => { B.folderStack = B.folderStack.slice(0, i + 1); loadList(); };
     c.appendChild(a);
@@ -163,7 +163,7 @@ function itemEl(f) {
   const el = document.createElement('div'); el.className = 'item';
   const isF = f.mimeType === FOLDER;
   el.innerHTML = `<div class="ic ${isF ? 'folder' : 'pdf'}">${isF ? '<svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></svg>' : 'PDF'}</div>
-    <div class="meta"><div class="nm" title="${esc(f.name)}">${esc(f.name)}</div><div class="sub">${isF ? 'مجلد' : fmtSize(f.size) + ' · ' + fmtDate(f.modifiedTime)}</div></div>`;
+    <div class="meta"><div class="nm" title="${esc(f.name)}">${esc(f.name)}</div><div class="sub">${isF ? 'Folder' : fmtSize(f.size) + ' · ' + fmtDate(f.modifiedTime)}</div></div>`;
   el.onclick = () => {
     if (isF) { if (B.tab !== 'drive' || B.q) { B.tab = 'drive'; B.q = ''; $('#search').value = ''; B.folderStack = B.folderStack.slice(0, 1); } B.folderStack.push({ id: f.id, name: f.name }); loadList(); }
     else location.hash = '#/f/' + f.id;
@@ -223,13 +223,13 @@ async function openFile(id) {
   if (S.fileId) await closeViewer(true);
   const tok = ++S.loadToken;
   resetViewer(); S.fileId = id;
-  show('viewer'); setTool('pointer'); loading('جاري فتح الملف…');
+  show('viewer'); setTool('pointer'); loading('Opening file…');
   try {
     const meta = await (await gfetch(`${API}/files/${id}?fields=id,name,size,mimeType,headRevisionId,capabilities(canEdit)&supportsAllDrives=true`)).json();
     if (tok !== S.loadToken) return;
     S.name = meta.name; S.rev = meta.headRevisionId; $('#fname').textContent = meta.name; document.title = meta.name + ' — FocusPDF';
     S.readOnly = !(meta.capabilities && meta.capabilities.canEdit);
-    const bytes = await downloadWithProgress(`${API}/files/${id}?alt=media&supportsAllDrives=true`, meta.size, (p) => loading('جاري التحميل… ' + Math.round(p * 100) + '%', p));
+    const bytes = await downloadWithProgress(`${API}/files/${id}?alt=media&supportsAllDrives=true`, meta.size, (p) => loading('Downloading… ' + Math.round(p * 100) + '%', p));
     if (tok !== S.loadToken) return;
     gfetch(`${API}/files/${id}?supportsAllDrives=true`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ viewedByMeTime: new Date().toISOString() }) }).catch(() => {});
     await loadBytes(bytes, tok);
@@ -237,7 +237,7 @@ async function openFile(id) {
     if (tok !== S.loadToken) return;
     loading(false);
     if (e instanceof AuthError) { showLogin(); return; }
-    await modal('ما قدرت أفتح الملف: ' + e.message, [['رجوع', 1, 'primary']]);
+    await modal('Could not open the file: ' + e.message, [['Back', 1, 'primary']]);
     location.hash = '#/';
   }
 }
@@ -245,21 +245,21 @@ async function openFile(id) {
 async function loadBytes(bytes, tok) {
   const marked = hasMarker(bytes);
   if (!marked) {
-    loading('جاري العرض…');
+    loading('Rendering…');
     await initPdfJs(bytes.slice());
     loading(false);
     S.docReady = openDoc(bytes).then(async (r) => {
       if (tok !== S.loadToken) return;
       S.doc = r.doc;
-      if (r.encrypted) setReadOnly('الملف محمي بكلمة سر/تشفير، فالتعديل عليه مش متاح.');
+      if (r.encrypted) setReadOnly('This file is encrypted, so editing is not available.');
       if (r.found) { // annotations hidden in compressed objects — rebuild display from clean base
         await applyLoaded(r);
         const base = await r.doc.save(saveOpts());
         if (tok === S.loadToken) await initPdfJs(base, true);
       }
-    }).catch((e) => { console.error(e); setReadOnly('ما قدرت أجهز الملف للتعديل (' + e.message + '). بتقدر تقرأه بس.'); });
+    }).catch((e) => { console.error(e); setReadOnly('Could not prepare this file for editing (' + e.message + '). Read-only mode.'); });
   } else {
-    loading('جاري تجهيز التعديلات…');
+    loading('Loading annotations…');
     const r = await openDoc(bytes);
     if (tok !== S.loadToken) return;
     S.doc = r.doc; S.docReady = Promise.resolve();
@@ -268,9 +268,9 @@ async function loadBytes(bytes, tok) {
     if (tok !== S.loadToken) return;
     await initPdfJs(base);
     loading(false);
-    if (r.encrypted) setReadOnly('الملف محمي بكلمة سر/تشفير، فالتعديل عليه مش متاح.');
+    if (r.encrypted) setReadOnly('This file is encrypted, so editing is not available.');
   }
-  if (S.readOnly && !DEMO) setReadOnly('هذا الملف مش إلك (مشترك معك للقراءة)، فما بقدر أحفظ عليه.', true);
+  if (S.readOnly && !DEMO) setReadOnly('You have view-only access to this file, so changes cannot be saved.', true);
   setStatus(S.readOnly ? 'ro' : 'saved');
 }
 
@@ -294,12 +294,12 @@ function setReadOnly(msg, offerCopy) {
   const b = $('#banner'); b.classList.remove('hidden'); b.innerHTML = '';
   const span = document.createElement('span'); span.textContent = msg; b.appendChild(span);
   if (offerCopy) {
-    const btn = document.createElement('button'); btn.className = 'btn small primary'; btn.textContent = 'اعمل نسخة عندي وعدّل عليها';
+    const btn = document.createElement('button'); btn.className = 'btn small primary'; btn.textContent = 'Make a copy in My Drive and edit it';
     btn.onclick = async () => {
       try {
         const r = await (await gfetch(`${API}/files/${S.fileId}/copy?supportsAllDrives=true&fields=id`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: S.name, parents: ['root'] }) })).json();
-        toast('انعملت نسخة بملفاتي'); location.hash = '#/f/' + r.id;
-      } catch (e) { toast('ما زبطت النسخة: ' + e.message); }
+        toast('Copy created in My Drive'); location.hash = '#/f/' + r.id;
+      } catch (e) { toast('Copy failed: ' + e.message); }
     };
     b.appendChild(btn);
   }
@@ -317,7 +317,7 @@ function resetViewer() {
 async function closeViewer(silent) {
   if (S.editing) S.editing.commit();
   if (S.dirty || S.saving) {
-    loading('جاري الحفظ قبل الإغلاق…');
+    loading('Saving before closing…');
     await flushSave();
     loading(false);
   }
@@ -597,7 +597,7 @@ function renderStyle() {
   WIDTHS[k].forEach((w, i) => {
     const b = document.createElement('button'); b.className = 'wd' + (TOOLSTYLE[k].width === w ? ' active' : '');
     const s = document.createElement('span'); s.style.height = (k === 'text' ? [3, 5, 8] : [2, 4, 7])[i] + 'px'; b.appendChild(s);
-    b.title = k === 'text' ? 'حجم الخط ' + w : 'السماكة';
+    b.title = k === 'text' ? 'Font size ' + w : 'Thickness';
     b.onclick = () => { TOOLSTYLE[k].width = w; persistStyle(); renderStyle(); applyStyleToSel(); }; wd.appendChild(b);
   });
 }
@@ -670,7 +670,7 @@ function showSel() {
   const box = document.createElement('div'); box.className = 'selbox';
   Object.assign(box.style, { left: (x0 * k - 3) + 'px', top: (y0 * k - 3) + 'px', width: ((x1 - x0) * k + 6) + 'px', height: ((y1 - y0) * k + 6) + 'px' });
   if (!S.readOnly) {
-    const del = document.createElement('button'); del.className = 'del'; del.title = 'حذف (Delete)';
+    const del = document.createElement('button'); del.className = 'del'; del.title = 'Delete';
     del.innerHTML = '<svg viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg>';
     del.onpointerdown = (e) => { e.stopPropagation(); e.preventDefault(); pushUndo(); removeAnnot(pi, a); };
     box.appendChild(del);
@@ -723,7 +723,7 @@ pagesEl.addEventListener('pointerdown', (e) => {
     if (!S.readOnly) dragMove(e, P, a, x, y);
     return;
   }
-  if (S.readOnly) { toast('الملف للقراءة فقط'); return; }
+  if (S.readOnly) { toast('This file is read-only'); return; }
   if (t === 'pen' || (t === 'hl' && !(e.target.closest('.textLayer span') && e.pointerType === 'mouse'))) return startStroke(e, P, x, y);
   if (t === 'hl') { S.hlSelecting = true; P.text.classList.add('selecting'); return; }
   if (t === 'eraser') return startErase(e, P, x, y);
@@ -898,14 +898,14 @@ function editText(P, a, isNew) {
 }
 
 /* ---------- images: paste, pick, drop ---------- */
-$('#btn-image').onclick = () => { if (S.readOnly) return toast('الملف للقراءة فقط'); $('#file-input').click(); };
+$('#btn-image').onclick = () => { if (S.readOnly) return toast('This file is read-only'); $('#file-input').click(); };
 $('#file-input').onchange = (e) => { const f = e.target.files[0]; if (f) addImage(f); e.target.value = ''; };
 document.addEventListener('paste', (e) => {
   if ($('#viewer').classList.contains('hidden') || !S.pages.length) return;
   if (e.target.closest && e.target.closest('textarea, input')) return;
   const items = [...(e.clipboardData ? e.clipboardData.items : [])];
   const img = items.find((i) => i.kind === 'file' && i.type.startsWith('image/'));
-  if (img) { e.preventDefault(); if (S.readOnly) return toast('الملف للقراءة فقط'); addImage(img.getAsFile()); return; }
+  if (img) { e.preventDefault(); if (S.readOnly) return toast('This file is read-only'); addImage(img.getAsFile()); return; }
   const txt = e.clipboardData && e.clipboardData.getData('text/plain');
   if (txt && txt.trim() && !S.readOnly) {
     e.preventDefault();
@@ -953,7 +953,7 @@ async function addImage(blob) {
     const a = { id: rid(), type: 'img', key, x: round(Math.max(0, Math.min(P.w - dw, x - dw / 2))), y: round(Math.max(0, Math.min(P.h - dh, y - dh / 2))), w: round(dw), h: round(dh) };
     pushUndo(); addAnnot(pi, a);
     setTool('pointer'); select(pi, a);
-  } catch (e) { toast('ما قدرت أضيف الصورة: ' + e.message); }
+  } catch (e) { toast('Could not add the image: ' + e.message); }
 }
 function encodeRGBA(px, w, h) {
   const rgb = new Uint8Array(w * h * 3), al = new Uint8Array(w * h);
@@ -978,7 +978,7 @@ document.addEventListener('keydown', (e) => {
   if ($('#viewer').classList.contains('hidden')) return;
   const typing = e.target.closest && e.target.closest('textarea, input');
   const mod = e.ctrlKey || e.metaKey;
-  if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); if (S.editing) S.editing.commit(); if (!S.dirty && !S.saving) toast(S.readOnly ? 'الملف للقراءة فقط' : 'كل إشي محفوظ ✓'); else scheduleSave(0); return; }
+  if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); if (S.editing) S.editing.commit(); if (!S.dirty && !S.saving) toast(S.readOnly ? 'This file is read-only' : 'All changes saved ✓'); else scheduleSave(0); return; }
   if (typing) return;
   if (mod && !e.shiftKey && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); return; }
   if (mod && (e.key.toLowerCase() === 'y' || (e.shiftKey && e.key.toLowerCase() === 'z'))) { e.preventDefault(); redo(); return; }
@@ -998,9 +998,9 @@ function setStatus(st, extra) {
   S.saveState = st;
   const el = $('#status'); el.className = 'status';
   const map = {
-    saved: ['✓ محفوظ على الدرايف', 'saved'], dirty: ['● تعديلات جديدة', ''], saving: ['⟳ جاري الحفظ' + (extra ? ' ' + extra : '…'), 'saving'],
-    error: ['⚠ ما انحفظ — اضغط لإعادة المحاولة', 'error'], auth: ['⚠ انتهت الجلسة — اضغط للاتصال', 'error'],
-    ro: ['للقراءة فقط', ''], conflict: ['⚠ الملف تغيّر من مكان ثاني', 'error'],
+    saved: ['✓ Saved to Drive', 'saved'], dirty: ['● Unsaved changes', ''], saving: ['⟳ Saving' + (extra ? ' ' + extra : '…'), 'saving'],
+    error: ['⚠ Save failed — click to retry', 'error'], auth: ['⚠ Session expired — click to reconnect', 'error'],
+    ro: ['Read-only', ''], conflict: ['⚠ File changed elsewhere', 'error'],
   };
   const [t, c] = map[st] || ['', '']; el.textContent = t; if (c) el.classList.add(c);
 }
@@ -1033,7 +1033,7 @@ async function doSave() {
   setStatus('saving');
   try {
     await S.docReady;
-    if (!S.doc) throw new Error('الملف ما تجهز للتعديل');
+    if (!S.doc) throw new Error('File not ready for editing');
     if (!DEMO) {
       if (!tokenValid()) throw new AuthError('expired');
       const m = await (await gfetch(`${API}/files/${fileId}?fields=headRevisionId&supportsAllDrives=true`)).json();
@@ -1067,7 +1067,7 @@ async function doSave() {
   else { flushWaiters.forEach((r) => r()); flushWaiters = []; }
 }
 async function resolveConflict() {
-  const v = await modal('هذا الملف انعدّل من مكان ثاني (جهاز أو برنامج ثاني) بعد ما فتحته هون. إذا حفظت، تعديلاتي هون بتصير فوق النسخة الجديدة وبتضيع تعديلات المكان الثاني.', [['أحفظ فوقه', 'over', 'danger'], ['أعيد فتح الملف (بدون حفظ)', 'reload', 'primary']]);
+  const v = await modal('This file was modified somewhere else (another device or app) after you opened it here. Saving will overwrite those changes with your version.', [['Overwrite', 'over', 'danger'], ['Reload file (discard my unsaved changes)', 'reload', 'primary']]);
   if (v === 'over') { S.forceOverwrite = true; scheduleSave(0); }
   else { const id = S.fileId; S.dirty = false; S.fileId = null; resetViewer(); openFile(id); }
 }
@@ -1106,5 +1106,5 @@ async function openDemo() {
 window.__reopenSaved = async () => { const b = window.__lastSave; resetViewer(); S.fileId = 'demo'; await loadBytes(b, ++S.loadToken); };
 
 if (!DEMO && (!CONFIG.CLIENT_ID || CONFIG.CLIENT_ID.startsWith('PASTE'))) {
-  show('login'); $('#btn-login').disabled = true; $('#login-msg').textContent = 'لسا ما انضاف Client ID بملف config.js';
+  show('login'); $('#btn-login').disabled = true; $('#login-msg').textContent = 'Client ID is missing in config.js';
 } else route();

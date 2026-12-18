@@ -46,7 +46,7 @@ svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 .tb-group{display:flex;align-items:center;gap:2px;padding:0 6px;border-inline-start:1px solid var(--line)}
 .tb-group:first-child{border:0;min-width:0;flex:1 1 auto}
 .fname{font-weight:600;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:260px;margin:0 4px}
-.status{border:0;background:none;font:inherit;font-size:12.5px;padding:4px 8px;border-radius:8px;white-space:nowrap;cursor:default;color:var(--muted)}
+.status{border:0;background:none;font:inherit;font-size:12.5px;margin-left:4px;padding:4px 8px;border-radius:8px;white-space:nowrap;cursor:default;color:var(--muted)}
 .status.saved{color:#15803d}.status.saving{color:#b45309}.status.error{color:#dc2626;background:#fee2e2;cursor:pointer}
 .tool{display:inline-flex;align-items:center;justify-content:center;width:38px;height:36px;border:0;background:transparent;border-radius:9px;cursor:pointer;color:#374151}
 .tool:hover{background:#eef0f3}.tool.active{background:#dbe6fe;color:var(--accent)}
