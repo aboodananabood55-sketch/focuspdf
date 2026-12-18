@@ -5,11 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>FocusPDF</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%232563eb'/%3E%3Cpath d='M18 14h20l10 10v26H18z' fill='white'/%3E%3Cpath d='M23 40l14-14 4 4-14 14h-4z' fill='%23facc15'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="style.css?v=7.1">
+<link rel="stylesheet" href="style.css?v=8">
 <script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/pako@2.1.0/dist/pako.min.js"></script>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
-<script type="module" src="app.js?v=7.1"></script>
+<script type="module" src="app.js?v=8"></script>
 </head>
 <body>
 
@@ -74,12 +74,19 @@
       <button class="tool" data-tool="pen" title="Pen (P)"><svg viewBox="0 0 24 24"><path d="M16.5 3.5a2.1 2.1 0 013 3L7.5 18.5 3 20l1.5-4.5z"/></svg></button>
       <button class="tool" data-tool="hl" title="Highlight (H) — drag over text or draw"><svg viewBox="0 0 24 24"><path d="M9 11l-6 6v3h9l3-3"/><path d="M22 12l-4.6 4.6a2 2 0 01-2.8 0l-5.2-5.2a2 2 0 010-2.8L14 4"/></svg></button>
       <button class="tool" data-tool="ul" title="Underline (U) — drag over text"><svg viewBox="0 0 24 24"><path d="M7 4v7a5 5 0 0010 0V4"/><path d="M5 20h14"/></svg></button>
+      <button class="tool" data-tool="shape" title="Shapes: arrow, rectangle, ellipse (R)"><svg viewBox="0 0 24 24"><rect x="3" y="11" width="9" height="9" rx="1"/><circle cx="16.5" cy="7.5" r="4.5"/></svg></button>
       <button class="tool" data-tool="eraser" title="Eraser (E)"><svg viewBox="0 0 24 24"><path d="M7 21l-4-4a2 2 0 010-2.8L13.2 4a2 2 0 012.8 0l5 5a2 2 0 010 2.8L11 21z"/><path d="M22 21H7"/><path d="M5.5 11.5l7 7"/></svg></button>
       <button class="tool" data-tool="text" title="Text (T)"><svg viewBox="0 0 24 24"><path d="M5 7V4h14v3"/><path d="M9 20h6"/><path d="M12 4v16"/></svg></button>
       <button class="tool" data-tool="note" title="Note (N)"><svg viewBox="0 0 24 24"><path d="M15.5 3H5a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2V8.5z"/><path d="M15 3v6h6"/></svg></button>
       <button class="icon-btn" id="btn-image" title="Insert image (or paste with Ctrl+V)"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="M21 15l-3.1-3.1a2 2 0 00-2.8 0L6 21"/></svg></button>
+      <button class="tool" data-tool="snip" title="Snip: drag a region to copy it as an image (S)"><svg viewBox="0 0 24 24"><path d="M7 3v4M3 7h4"/><path d="M17 21v-4M21 17h-4"/><path d="M7 11v6h6"/><path d="M11 7h6v6"/></svg></button>
     </div>
     <div class="tb-group" id="style-group">
+      <div class="shapekinds hidden" id="shapekinds">
+        <button data-kind="arrow" title="Arrow"><svg viewBox="0 0 24 24"><path d="M5 19L19 5"/><path d="M10 5h9v9"/></svg></button>
+        <button data-kind="rect" title="Rectangle"><svg viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12" rx="1"/></svg></button>
+        <button data-kind="ellipse" title="Ellipse"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="9" ry="6.5"/></svg></button>
+      </div>
       <div class="swatches" id="swatches"></div>
       <div class="widths" id="widths"></div>
     </div>
@@ -89,6 +96,7 @@
     </div>
     <div class="tb-group">
       <button class="icon-btn" id="btn-find" title="Find in file (Ctrl+F)"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></button>
+      <button class="icon-btn" id="btn-bookmark" title="Bookmark this page (B)"><svg viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4.5L6 21z"/></svg></button>
       <button class="icon-btn" id="btn-split" title="Split view"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></svg></button>
     </div>
     <div class="tb-group zoom">
@@ -96,15 +104,17 @@
       <button class="zoomval" id="zoomval" title="Fit width"></button>
       <button class="icon-btn" id="btn-zin" title="Zoom in"><svg viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button>
       <div class="pageno"><input id="pageinput" inputmode="numeric"><span id="pagecount"></span></div>
+      <button class="icon-btn" id="btn-full" title="Full-screen reading (F)"><svg viewBox="0 0 24 24"><path d="M4 9V4h5"/><path d="M20 9V4h-5"/><path d="M4 15v5h5"/><path d="M20 15v5h-5"/></svg></button>
     </div>
   </header>
   <div id="banner" class="banner hidden"></div>
   <div class="viewbody">
     <aside id="sidebar" class="sidebar hidden">
-      <div class="sb-head"><div class="seg sb-tabs"><button data-sbtab="outline">Outline</button><button data-sbtab="pages">Pages</button></div><button class="icon-btn" id="sb-close" title="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+      <div class="sb-head"><div class="seg sb-tabs"><button data-sbtab="outline">Outline</button><button data-sbtab="pages">Pages</button><button data-sbtab="notes">Notes</button><button data-sbtab="bookmarks">Bookmarks</button></div><button class="icon-btn" id="sb-close" title="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
       <div id="sb-body" class="sb-body"></div>
     </aside>
     <div id="pages" class="panes" dir="ltr"></div>
+    <button id="full-exit" class="full-exit" title="Exit full screen (Esc)"><svg viewBox="0 0 24 24"><path d="M9 4v5H4"/><path d="M15 4v5h5"/><path d="M9 20v-5H4"/><path d="M15 20v-5h5"/></svg></button>
     <div id="findbar" class="findbar hidden">
       <input id="find-input" placeholder="Find in file" autocomplete="off" spellcheck="false">
       <span id="find-count" class="find-count"></span>
@@ -123,6 +133,7 @@
   <button data-act="ul"><u>U</u>&nbsp;Underline</button>
   <button data-act="note"><svg viewBox="0 0 24 24"><path d="M15.5 3H5a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2V8.5z"/><path d="M15 3v6h6"/></svg>Note</button>
   <button data-act="copy"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 012-2h10"/></svg>Copy</button>
+  <button data-act="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>Search</button>
 </div>
 <div id="note-pop" class="note-pop hidden">
   <textarea id="note-text" placeholder="Write a note…"></textarea>

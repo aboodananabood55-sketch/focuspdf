@@ -123,6 +123,25 @@ function bboxOf(pts, pad = 0) {
 
 function str(s) { return L().PDFHexString.fromText(s); }
 
+// Shapes (arrow / rect / ellipse) as polylines in page coordinates (shared with app.js).
+export function shapeGeom(a) {
+  const [[x0, y0], [x1, y1]] = a.points;
+  if (a.kind === 'rect') return [[[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]];
+  if (a.kind === 'ellipse') {
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, rx = Math.abs(x1 - x0) / 2, ry = Math.abs(y1 - y0) / 2;
+    const pts = [];
+    for (let i = 0; i <= 64; i++) { const t = (i / 64) * Math.PI * 2; pts.push([cx + rx * Math.cos(t), cy + ry * Math.sin(t)]); }
+    return [pts];
+  }
+  // arrow
+  const len = Math.hypot(x1 - x0, y1 - y0) || 1;
+  const hl = Math.min(len * 0.6, Math.max(9, a.width * 4.5));
+  const ang = Math.atan2(y1 - y0, x1 - x0), sp = 0.45;
+  const l = [x1 - hl * Math.cos(ang - sp), y1 - hl * Math.sin(ang - sp)];
+  const r = [x1 - hl * Math.cos(ang + sp), y1 - hl * Math.sin(ang + sp)];
+  return [[[x0, y0], [x1, y1]], [l, [x1, y1], r]];
+}
+
 function imageXObject(ctx, img, created) {
   let smaskRef = null;
   if (img.kind === 'flate' && img.alpha) {
@@ -166,6 +185,37 @@ function makeAnnot(ctx, a, T, images, created) {
     const ink = [];
     for (const [x, y] of pts) ink.push(+f(x), +f(y));
     dict = { ...common, Subtype: 'Ink', InkList: [ink], C: [r, g, b], CA: op, BS: { W: w } };
+  } else if (a.type === 'shape') {
+    if (!a.points || a.points.length < 2) return null;
+    const w = a.width;
+    const [r, g, b] = hexToRgb(a.color);
+    const [[sx0, sy0], [sx1, sy1]] = a.points;
+    let s = `q ${f(r)} ${f(g)} ${f(b)} RG ${f(w)} w ${a.kind === 'rect' ? '0 j 2 J' : '1 J 1 j'}`;
+    const all = [];
+    if (a.kind === 'ellipse') {
+      // 4 cubic Bezier segments (affine transform keeps them exact)
+      const cx = (sx0 + sx1) / 2, cy = (sy0 + sy1) / 2, rx = Math.abs(sx1 - sx0) / 2, ry = Math.abs(sy1 - sy0) / 2, k = 0.5523;
+      const Q = (x, y) => { const p = P(x, y); all.push(p); return `${f(p[0])} ${f(p[1])}`; };
+      s += ` ${Q(cx + rx, cy)} m` +
+        ` ${Q(cx + rx, cy + ry * k)} ${Q(cx + rx * k, cy + ry)} ${Q(cx, cy + ry)} c` +
+        ` ${Q(cx - rx * k, cy + ry)} ${Q(cx - rx, cy + ry * k)} ${Q(cx - rx, cy)} c` +
+        ` ${Q(cx - rx, cy - ry * k)} ${Q(cx - rx * k, cy - ry)} ${Q(cx, cy - ry)} c` +
+        ` ${Q(cx + rx * k, cy - ry)} ${Q(cx + rx, cy - ry * k)} ${Q(cx + rx, cy)} c h S`;
+    } else {
+      for (const poly of shapeGeom(a)) {
+        const pts = poly.map(([x, y]) => P(x, y)); all.push(...pts);
+        s += ` ${f(pts[0][0])} ${f(pts[0][1])} m`;
+        for (let i = 1; i < pts.length; i++) s += ` ${f(pts[i][0])} ${f(pts[i][1])} l`;
+        s += a.kind === 'rect' ? ' h S' : ' S';
+      }
+    }
+    content = s + ' Q';
+    bbox = bboxOf(all, w / 2 + 1);
+    const common2 = { ...common, C: [r, g, b], BS: { W: w } };
+    if (a.kind === 'arrow') {
+      const p0 = P(sx0, sy0), p1 = P(sx1, sy1);
+      dict = { ...common2, Subtype: 'Line', L: [p0[0], p0[1], p1[0], p1[1]].map((v) => +f(v)), LE: ['None', 'OpenArrow'] };
+    } else dict = { ...common2, Subtype: a.kind === 'ellipse' ? 'Circle' : 'Square' };
   } else if (a.type === 'hlr') {
     if (!a.rects || !a.rects.length) return null;
     const [r, g, b] = hexToRgb(a.color);
