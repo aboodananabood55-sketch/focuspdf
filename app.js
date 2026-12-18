@@ -1,6 +1,6 @@
 import * as pdfjsLib from 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.min.mjs';
-import { CONFIG } from './config.js?v=4';
-import { hasMarker, openDoc, buildBytes, saveOpts } from './pdfio.js?v=4';
+import { CONFIG } from './config.js?v=5';
+import { hasMarker, openDoc, buildBytes, saveOpts } from './pdfio.js?v=5';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.worker.min.mjs';
 const DEMO = location.hash.startsWith('#demo');
@@ -10,7 +10,7 @@ const UP = 'https://www.googleapis.com/upload/drive/v3';
 const rid = () => Math.random().toString(36).slice(2, 10);
 
 /* ============================== UI helpers ============================== */
-function show(id) { for (const s of ['login', 'browser', 'viewer']) $('#' + s).classList.toggle('hidden', s !== id); }
+function show(id) { document.body.classList.toggle('has-tabs', id !== 'login'); for (const s of ['login', 'browser', 'viewer']) $('#' + s).classList.toggle('hidden', s !== id); }
 let toastT;
 function toast(msg, ms = 2600) { const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.add('hidden'), ms); }
 function modal(text, buttons) {
@@ -62,7 +62,7 @@ async function getToken() { if (tokenValid()) return auth.token; throw new AuthE
 // Refresh in a user gesture shortly before expiry, so popups are not blocked.
 document.addEventListener('pointerdown', () => {
   if (DEMO || !auth.token) return;
-  if (auth.exp - Date.now() < 8 * 60000 && !auth.pending) requestToken('').then(() => { if (S.saveState === 'auth') scheduleSave(0); }).catch(() => {});
+  if (auth.exp - Date.now() < 8 * 60000 && !auth.pending) requestToken('').then(() => { for (const d of DOCS) if (d.saveState === 'auth') scheduleSave(0, d); }).catch(() => {});
 }, true);
 
 async function gfetch(url, opts = {}) {
@@ -77,15 +77,21 @@ async function gfetch(url, opts = {}) {
 const B = { tab: 'recent', folderStack: [{ id: 'root', name: 'My Drive' }], next: null, q: '' };
 async function route() {
   const h = location.hash;
-  if (DEMO) { return openDemo(); }
-  if (!tokenValid()) { showLogin(); return; }
-  if (!localStorage.getItem('fp_email')) loadAbout();
-  else $('#acct-email').textContent = localStorage.getItem('fp_email');
+  if (DEMO) { if (!route.demo) { route.demo = true; return openDemo(); } }
+  else {
+    if (!tokenValid()) { showLogin(); return; }
+    if (!localStorage.getItem('fp_email')) loadAbout();
+    else $('#acct-email').textContent = localStorage.getItem('fp_email');
+    restoreTabs();
+  }
   const m = h.match(/^#\/f\/([\w-]+)/);
-  if (m) { if (S.fileId !== m[1]) openFile(m[1]); return; }
-  if (S.fileId) await closeViewer();
-  show('browser');
-  loadList();
+  if (m) { openFile(m[1]); return; }
+  if (!h || h === '#' || h === '#/') {
+    if (!route.first) { route.first = true; const act = localStorage.getItem('fp_activeTab'); if (act && DOCS.find((d) => d.fileId === act)) { location.hash = '#/f/' + act; return; } }
+  }
+  leaveViewer();
+  show('browser'); renderTabs();
+  if (!DEMO) loadList();
 }
 window.addEventListener('hashchange', route);
 
@@ -171,14 +177,22 @@ function itemEl(f) {
   return el;
 }
 
-/* ============================== Viewer state ============================== */
-const S = {
-  fileId: null, name: '', pdf: null, pages: [], scale: 1, fit: true,
-  tool: 'pointer', annots: [], images: new Map(), textImgCache: new Map(),
-  doc: null, docReady: null, readOnly: false, rev: null,
-  undo: [], redo: [], sel: null, dirty: false, saving: false, saveState: 'saved', saveTimer: null,
-  lastSaveMs: 1500, stylus: false, lastPos: null, observer: null, loadToken: 0,
-};
+/* ============================== Viewer state / tabs ============================== */
+function newDoc(id, name) {
+  const el = document.createElement('div'); el.className = 'doc'; el.style.display = 'none';
+  $('#pages').appendChild(el);
+  return {
+    fileId: id, name: name || '', el, scrollTop: 0, loaded: false, loading: false, closed: false,
+    pdf: null, pages: [], scale: 1, fit: true, tool: 'pointer', stylus: false, lastPos: null,
+    annots: [], images: new Map(), textImgCache: new Map(),
+    doc: null, docReady: null, readOnly: false, rev: null, banner: null,
+    undo: [], redo: [], sel: null, dirty: false, saving: false, saveState: 'saved', saveTimer: null,
+    lastSaveMs: 1500, observer: null, loadToken: 0, flushWaiters: [],
+  };
+}
+const DOCS = [];
+const EMPTY = newDoc(null);
+let S = EMPTY;
 window.__S = S;
 const TOOLSTYLE = JSON.parse(localStorage.getItem('fp_style') || 'null') || {
   pen: { color: '#1f2328', width: 2 },
@@ -221,66 +235,179 @@ function loading(text, frac) {
   $('#loading-bar').style.width = ((frac || 0) * 100) + '%';
 }
 
-async function openFile(id) {
-  if (S.fileId) await closeViewer(true);
-  const tok = ++S.loadToken;
-  resetViewer(); S.fileId = id;
-  show('viewer'); setTool('pointer'); loading('Opening file…');
-  try {
-    const meta = await (await gfetch(`${API}/files/${id}?fields=id,name,size,mimeType,headRevisionId,capabilities(canEdit)&supportsAllDrives=true`)).json();
-    if (tok !== S.loadToken) return;
-    S.name = meta.name; S.rev = meta.headRevisionId; $('#fname').textContent = meta.name; document.title = meta.name + ' — FocusPDF';
-    S.readOnly = !(meta.capabilities && meta.capabilities.canEdit);
-    const bytes = await downloadWithProgress(`${API}/files/${id}?alt=media&supportsAllDrives=true`, meta.size, (p) => loading('Downloading… ' + Math.round(p * 100) + '%', p));
-    if (tok !== S.loadToken) return;
-    gfetch(`${API}/files/${id}?supportsAllDrives=true`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ viewedByMeTime: new Date().toISOString() }) }).catch(() => {});
-    await loadBytes(bytes, tok);
-  } catch (e) {
-    if (tok !== S.loadToken) return;
-    loading(false);
-    if (e instanceof AuthError) { showLogin(); return; }
-    await modal('Could not open the file: ' + e.message, [['Back', 1, 'primary']]);
-    location.hash = '#/';
+function saveTabs() {
+  if (DEMO) return;
+  localStorage.setItem('fp_tabs', JSON.stringify(DOCS.map((d) => ({ id: d.fileId, name: d.name }))));
+  localStorage.setItem('fp_activeTab', S !== EMPTY ? S.fileId : '');
+}
+function restoreTabs() {
+  if (restoreTabs.done) return; restoreTabs.done = true;
+  try { for (const t of JSON.parse(localStorage.getItem('fp_tabs') || '[]')) if (t.id && !DOCS.find((d) => d.fileId === t.id)) DOCS.push(newDoc(t.id, t.name)); } catch {}
+  renderTabs();
+}
+function renderTabs() {
+  const bar = $('#tabbar-tabs'); bar.innerHTML = '';
+  const inViewer = !$('#viewer').classList.contains('hidden');
+  $('#tab-home').classList.toggle('active', !inViewer);
+  for (const D of DOCS) {
+    const t = document.createElement('div'); t.className = 'ftab' + (inViewer && D === S ? ' active' : '');
+    t.title = D.name || 'Loading…';
+    const dot = D.saving ? '<span class="tdot saving"></span>' : D.dirty ? '<span class="tdot"></span>' : '';
+    t.innerHTML = `<svg viewBox="0 0 24 24" class="ticon"><path d="M14 3H6a2 2 0 00-2 2v14a2 2 0 002 2h12a2 2 0 002-2V9z"/><path d="M14 3v6h6"/></svg><span class="tname">${esc(D.name || 'Loading…')}</span>${dot}<button class="tclose" title="Close tab">×</button>`;
+    t.onclick = (e) => { if (e.target.closest('.tclose')) return; location.hash = '#/f/' + D.fileId; };
+    t.onauxclick = (e) => { if (e.button === 1) { e.preventDefault(); closeTab(D); } };
+    t.querySelector('.tclose').onclick = (e) => { e.stopPropagation(); closeTab(D); };
+    bar.appendChild(t);
   }
+}
+$('#tab-home').onclick = () => { location.hash = '#/'; };
+$('#tab-new').onclick = () => { location.hash = '#/'; setTimeout(() => $('#search').focus(), 50); };
+
+function stashActive() {
+  if (S === EMPTY) return;
+  if (S.editing) S.editing.commit();
+  closeNote(); hideSelMenu(); clearSel();
+  if (S.pages.length) { S.scrollTop = $('#pages').scrollTop; savePos(); }
+  S.el.style.display = 'none';
+}
+function leaveViewer() {
+  if ($('#viewer').classList.contains('hidden')) return;
+  stashActive();
+  S = EMPTY; window.__S = S; document.title = 'FocusPDF';
+  saveTabs();
+}
+function activate(D) {
+  if (S === D && !$('#viewer').classList.contains('hidden')) return true;
+  if (S.loading && S !== D) { toast('Wait until this file finishes opening'); return false; }
+  const tool = S.tool, stylus = S.stylus;
+  stashActive();
+  S = D; window.__S = S;
+  if (tool) D.tool = tool; D.stylus = D.stylus || stylus;
+  D.el.style.display = '';
+  show('viewer');
+  $('#fname').textContent = D.name; document.title = (D.name || 'FocusPDF') + ' — FocusPDF';
+  renderBanner(); updateUndo(); updateZoomLabel();
+  $('#pagecount').textContent = D.pages.length ? '/ ' + D.pages.length : '';
+  setStatus(D.saveState, null, D);
+  setTool(D.tool || 'pointer');
+  $('#pages').scrollTop = D.scrollTop;
+  $('#pageinput').value = D.pages.length ? currentPage() + 1 : '';
+  loading(D.loading ? D.loadMsg || 'Opening file…' : false);
+  if (D.fit && D.pages.length && D.lastWidth !== $('#pages').clientWidth) setScale(Math.min(1.5, fitScale(D.pages[currentPage()].w)), true);
+  saveTabs(); renderTabs();
+  return true;
+}
+async function openFile(id) {
+  let D = DOCS.find((d) => d.fileId === id);
+  if (!D) { D = newDoc(id); DOCS.push(D); }
+  if (!activate(D)) { location.hash = S !== EMPTY ? '#/f/' + S.fileId : '#/'; return; }
+  if (!D.loaded && !D.loading) await loadDoc(D);
+}
+async function closeTab(D) {
+  if (D.loading) { toast('Wait until this file finishes opening'); return; }
+  if (D === S && S.editing) S.editing.commit();
+  if (D.dirty || D.saving) {
+    if (D === S) loading('Saving before closing…');
+    await flushSave(D);
+    if (D === S) loading(false);
+    if (D.dirty) { const v = await modal('Changes in "' + D.name + '" could not be saved. Close anyway?', [['Keep open', 0, 'primary'], ['Close and discard', 1, 'danger']]); if (!v) return; }
+  }
+  const i = DOCS.indexOf(D);
+  const wasActive = D === S && !$('#viewer').classList.contains('hidden');
+  if (D === S) { if (D.pages.length) savePos(); S = EMPTY; window.__S = S; }
+  destroyDoc(D); D.closed = true; D.el.remove();
+  DOCS.splice(i, 1);
+  saveTabs();
+  if (wasActive) {
+    const next = DOCS[i] || DOCS[i - 1];
+    location.hash = next ? '#/f/' + next.fileId : '#/';
+  }
+  renderTabs();
+}
+function destroyDoc(D) {
+  if (D.pdf) { try { D.pdf.destroy(); } catch {} }
+  if (D.observer) D.observer.disconnect();
+  clearTimeout(D.saveTimer);
+}
+function resetDoc(D) {
+  destroyDoc(D);
+  Object.assign(D, { pdf: null, pages: [], annots: [], images: new Map(), textImgCache: new Map(), doc: null, docReady: null, readOnly: false, banner: null, undo: [], redo: [], sel: null, dirty: false, saving: false, rev: null, loaded: false });
+  D.el.innerHTML = '';
+  if (D === S) { renderBanner(); updateUndo(); closeNote(); }
+}
+
+async function loadDoc(D) {
+  D.loading = true;
+  const tok = ++D.loadToken;
+  loading('Opening file…');
+  try {
+    if (DEMO) {
+      D.name = D.fileId + '.pdf'; $('#fname').textContent = D.name;
+      const bytes = new Uint8Array(await (await fetch('demo.pdf')).arrayBuffer());
+      await loadBytes(bytes, tok);
+    } else {
+      const meta = await (await gfetch(`${API}/files/${D.fileId}?fields=id,name,size,mimeType,headRevisionId,capabilities(canEdit)&supportsAllDrives=true`)).json();
+      if (tok !== D.loadToken) return;
+      D.name = meta.name; D.rev = meta.headRevisionId; $('#fname').textContent = meta.name; document.title = meta.name + ' — FocusPDF';
+      D.readOnly = !(meta.capabilities && meta.capabilities.canEdit);
+      saveTabs(); renderTabs();
+      const bytes = await downloadWithProgress(`${API}/files/${D.fileId}?alt=media&supportsAllDrives=true`, meta.size, (p) => loading('Downloading… ' + Math.round(p * 100) + '%', p));
+      if (tok !== D.loadToken) return;
+      gfetch(`${API}/files/${D.fileId}?supportsAllDrives=true`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ viewedByMeTime: new Date().toISOString() }) }).catch(() => {});
+      await loadBytes(bytes, tok);
+    }
+    D.loaded = true;
+  } catch (e) {
+    if (tok !== D.loadToken) return;
+    D.loading = false; loading(false);
+    if (e instanceof AuthError) { showLogin(); return; }
+    await modal('Could not open the file: ' + e.message, [['Close tab', 1, 'primary']]);
+    closeTab(D);
+    return;
+  } finally { D.loading = false; }
+  renderTabs();
 }
 
 async function loadBytes(bytes, tok) {
+  const D = S;
   const marked = hasMarker(bytes);
   if (!marked) {
     loading('Rendering…');
     await initPdfJs(bytes.slice());
     loading(false);
-    S.docReady = openDoc(bytes).then(async (r) => {
-      if (tok !== S.loadToken) return;
-      S.doc = r.doc;
-      if (r.encrypted) setReadOnly('This file is encrypted, so editing is not available.');
+    D.docReady = openDoc(bytes).then(async (r) => {
+      if (tok !== D.loadToken || D.closed) return;
+      D.doc = r.doc;
+      if (r.encrypted) setReadOnly('This file is encrypted, so editing is not available.', false, D);
       if (r.found) { // annotations hidden in compressed objects — rebuild display from clean base
-        await applyLoaded(r);
+        D.annots = r.annots.map((l) => l || []);
+        for (const [k, im] of r.images) { D.images.set(k, im); bitmapFor(im).then((bmp) => { im.bmp = bmp; if (D === S) redrawAll(); }).catch(() => {}); }
         const base = await r.doc.save(saveOpts());
-        if (tok === S.loadToken) await initPdfJs(base, true);
+        if (tok === D.loadToken && D === S) await initPdfJs(base, true);
       }
-    }).catch((e) => { console.error(e); setReadOnly('Could not prepare this file for editing (' + e.message + '). Read-only mode.'); });
+    }).catch((e) => { console.error(e); setReadOnly('Could not prepare this file for editing (' + e.message + '). Read-only mode.', false, D); });
   } else {
     loading('Loading annotations…');
     const r = await openDoc(bytes);
-    if (tok !== S.loadToken) return;
-    S.doc = r.doc; S.docReady = Promise.resolve();
+    if (tok !== D.loadToken) return;
+    D.doc = r.doc; D.docReady = Promise.resolve();
     await applyLoaded(r);
     const base = await r.doc.save(saveOpts());
-    if (tok !== S.loadToken) return;
+    if (tok !== D.loadToken) return;
     await initPdfJs(base);
     loading(false);
-    if (r.encrypted) setReadOnly('This file is encrypted, so editing is not available.');
+    if (r.encrypted) setReadOnly('This file is encrypted, so editing is not available.', false, D);
   }
-  if (S.readOnly && !DEMO) setReadOnly('You have view-only access to this file, so changes cannot be saved.', true);
-  setStatus(S.readOnly ? 'ro' : 'saved');
+  if (D.readOnly && !DEMO) setReadOnly('You have view-only access to this file, so changes cannot be saved.', true, D);
+  setStatus(D.readOnly ? 'ro' : 'saved', null, D);
 }
 
 async function applyLoaded(r) {
-  S.annots = r.annots.map((l) => l || []);
+  const D = S;
+  D.annots = r.annots.map((l) => l || []);
   for (const [k, im] of r.images) {
-    S.images.set(k, im);
-    bitmapFor(im).then((bmp) => { im.bmp = bmp; redrawAll(); }).catch(() => {});
+    D.images.set(k, im);
+    bitmapFor(im).then((bmp) => { im.bmp = bmp; if (D === S) redrawAll(); }).catch(() => {});
   }
 }
 async function bitmapFor(im) {
@@ -291,58 +418,47 @@ async function bitmapFor(im) {
   return createImageBitmap(new ImageData(px, im.w, im.h));
 }
 
-function setReadOnly(msg, offerCopy) {
-  S.readOnly = true;
-  const b = $('#banner'); b.classList.remove('hidden'); b.innerHTML = '';
-  const span = document.createElement('span'); span.textContent = msg; b.appendChild(span);
-  if (offerCopy) {
+function setReadOnly(msg, offerCopy, D = S) {
+  D.readOnly = true; D.banner = { msg, offerCopy };
+  if (D === S) renderBanner();
+  setStatus('ro', null, D);
+}
+function renderBanner() {
+  const b = $('#banner'); const info = S.banner;
+  if (!info) { b.classList.add('hidden'); b.innerHTML = ''; return; }
+  b.classList.remove('hidden'); b.innerHTML = '';
+  const span = document.createElement('span'); span.textContent = info.msg; b.appendChild(span);
+  if (info.offerCopy) {
+    const D = S;
     const btn = document.createElement('button'); btn.className = 'btn small primary'; btn.textContent = 'Make a copy in My Drive and edit it';
     btn.onclick = async () => {
       try {
-        const r = await (await gfetch(`${API}/files/${S.fileId}/copy?supportsAllDrives=true&fields=id`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: S.name, parents: ['root'] }) })).json();
+        const r = await (await gfetch(`${API}/files/${D.fileId}/copy?supportsAllDrives=true&fields=id`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: D.name, parents: ['root'] }) })).json();
         toast('Copy created in My Drive'); location.hash = '#/f/' + r.id;
       } catch (e) { toast('Copy failed: ' + e.message); }
     };
     b.appendChild(btn);
   }
-  setStatus('ro');
 }
 
-function resetViewer() {
-  if (S.pdf) { try { S.pdf.destroy(); } catch {} }
-  if (S.observer) S.observer.disconnect();
-  Object.assign(S, { pdf: null, pages: [], annots: [], images: new Map(), textImgCache: new Map(), doc: null, docReady: null, readOnly: false, undo: [], redo: [], sel: null, dirty: false, saving: false, rev: null });
-  clearTimeout(S.saveTimer);
-  $('#pages').innerHTML = ''; $('#banner').classList.add('hidden'); closeNote(); updateUndo();
-}
-
-async function closeViewer(silent) {
-  if (S.editing) S.editing.commit();
-  if (S.dirty || S.saving) {
-    loading('Saving before closing…');
-    await flushSave();
-    loading(false);
-  }
-  savePos();
-  S.loadToken++;
-  resetViewer(); S.fileId = null; document.title = 'FocusPDF';
-  if (!silent) show('browser');
-}
 $('#btn-back').onclick = () => { location.hash = '#/'; };
-window.addEventListener('beforeunload', (e) => { savePos(); if (S.dirty || S.saving) { flushSave(); e.preventDefault(); e.returnValue = ''; } });
+window.addEventListener('beforeunload', (e) => {
+  if (S !== EMPTY && S.pages.length && !$('#viewer').classList.contains('hidden')) savePos();
+  if (DOCS.some((d) => d.dirty || d.saving)) { for (const d of DOCS) if (d.dirty) flushSave(d); e.preventDefault(); e.returnValue = ''; }
+});
 
 function savePos() {
   if (!S.fileId || !S.pages.length) return;
-  const el = $('#pages');
   localStorage.setItem('fp_pos_' + S.fileId, JSON.stringify({ page: currentPage(), scale: S.fit ? 0 : S.scale, frac: pageFrac() }));
 }
 
 /* ---------- pdf.js pages ---------- */
 async function initPdfJs(data, keepPos) {
+  const D = S;
   const prevPage = keepPos ? currentPage() : null;
   if (S.pdf) { try { S.pdf.destroy(); } catch {} }
   if (S.observer) S.observer.disconnect();
-  const pagesEl = $('#pages'); pagesEl.innerHTML = '';
+  const pagesEl = $('#pages'); S.el.innerHTML = '';
   S.pages = [];
   S.pdf = await pdfjsLib.getDocument({ data, cMapUrl: 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/cmaps/', cMapPacked: true, standardFontDataUrl: 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/standard_fonts/', isEvalSupported: false }).promise;
   const n = S.pdf.numPages;
@@ -353,8 +469,8 @@ async function initPdfJs(data, keepPos) {
   if (saved && saved.scale) { S.fit = false; S.scale = saved.scale; } else if (!keepPos) { S.fit = true; S.scale = Math.min(1.5, fitScale(vp1.width)); }
   S.observer = new IntersectionObserver(onIntersect, { root: pagesEl, rootMargin: '150% 0px' });
   for (let i = 0; i < n; i++) {
-    const P = { i, page: null, vp: i === 0 ? vp1 : null, w: vp1.width, h: vp1.height, rendered: false, rendering: null, visible: false };
-    P.el = document.createElement('div'); P.el.className = 'page'; P.el.dataset.i = i;
+    const P = { i, pdf: S.pdf, page: null, vp: i === 0 ? vp1 : null, w: vp1.width, h: vp1.height, rendered: false, rendering: null, visible: false };
+    P.el = document.createElement('div'); P.el.className = 'page'; P.el.dataset.i = i; P.el._P = P;
     P.canvas = document.createElement('canvas'); P.canvas.className = 'pdf';
     P.hlc = document.createElement('canvas'); P.hlc.className = 'hlc';
     P.text = document.createElement('div'); P.text.className = 'textLayer';
@@ -362,34 +478,35 @@ async function initPdfJs(data, keepPos) {
     P.notes = document.createElement('div'); P.notes.className = 'notes';
     P.el.append(P.canvas, P.hlc, P.text, P.ink, P.notes);
     if (i === 0) P.page = first;
-    S.pages.push(P); sizePage(P); pagesEl.appendChild(P.el);
+    S.pages.push(P); sizePage(P); D.el.appendChild(P.el);
     S.observer.observe(P.el);
   }
+  D.lastWidth = $('#pages').clientWidth;
   $('#pagecount').textContent = '/ ' + n; $('#pageinput').value = 1;
   updateZoomLabel();
   // fetch the true size of every page in the background
   (async () => {
-    const pdf = S.pdf;
+    const pdf = D.pdf;
     for (let i = 1; i < n; i++) {
-      if (S.pdf !== pdf) return;
-      const pg = await pdf.getPage(i + 1); const P = S.pages[i]; if (!P) return;
+      if (D.pdf !== pdf || D.closed) return;
+      const pg = await pdf.getPage(i + 1); const P = D.pages[i]; if (!P) return;
       P.page = pg; P.vp = pg.getViewport({ scale: 1 });
-      if (P.vp.width !== P.w || P.vp.height !== P.h) { P.w = P.vp.width; P.h = P.vp.height; sizePage(P); }
+      if (P.vp.width !== P.w || P.vp.height !== P.h) { P.w = P.vp.width; P.h = P.vp.height; sizePage(P, D.scale); }
     }
   })();
   const target = keepPos ? prevPage : (saved ? saved.page : 0);
   if (target) requestAnimationFrame(() => scrollToPage(target, saved ? saved.frac : 0));
 }
 function fitScale(w) { const avail = $('#pages').clientWidth - 32; return Math.max(0.3, Math.min(2.2, avail / w)); }
-function sizePage(P) { P.el.style.width = Math.round(P.w * S.scale) + 'px'; P.el.style.height = Math.round(P.h * S.scale) + 'px'; }
+function sizePage(P, sc = S.scale) { P.el.style.width = Math.round(P.w * sc) + 'px'; P.el.style.height = Math.round(P.h * sc) + 'px'; }
 function onIntersect(entries) {
   for (const e of entries) {
-    const P = S.pages[+e.target.dataset.i]; if (!P) continue;
+    const P = e.target._P; if (!P) continue;
     P.visible = e.isIntersecting;
     if (e.isIntersecting) renderPage(P); else unrenderPage(P);
   }
 }
-async function ensurePage(P) { if (!P.page) { P.page = await S.pdf.getPage(P.i + 1); P.vp = P.page.getViewport({ scale: 1 }); } return P.page; }
+async function ensurePage(P) { if (!P.page) { P.page = await P.pdf.getPage(P.i + 1); P.vp = P.page.getViewport({ scale: 1 }); } return P.page; }
 
 async function renderPage(P) {
   if (P.rendered && P.renderedScale === S.scale) return;
@@ -440,7 +557,7 @@ function setScale(s, keepFit) {
   scrollToPage(page, frac);
   for (const P of S.pages) { if (P.visible) { P.rendered = false; renderPage(P); } renderNotes(P); }
   if (S.sel) showSel();
-  updateZoomLabel(); $('#pageinput').value = currentPage() + 1;
+  updateZoomLabel(); $('#pageinput').value = currentPage() + 1; S.lastWidth = $('#pages').clientWidth;
 }
 function updateZoomLabel() { $('#zoomval').textContent = Math.round(S.scale * 100) + '%'; }
 $('#btn-zin').onclick = () => setScale(S.scale * 1.15);
@@ -1035,15 +1152,15 @@ function encodeRGBA(px, w, h) {
   for (let i = 0, j = 0, k = 0; i < px.length; i += 4, j += 3, k++) { rgb[j] = px[i]; rgb[j + 1] = px[i + 1]; rgb[j + 2] = px[i + 2]; al[k] = px[i + 3]; }
   return { w, h, kind: 'flate', data: pako.deflate(rgb), alpha: pako.deflate(al) };
 }
-function textImage(a) {
+function textImage(a, D = S) {
   const key = [a.text, a.size, a.color, a.w].join('|');
-  let im = S.textImgCache.get(key);
+  let im = D.textImgCache.get(key);
   if (!im) {
     const R = 3; const W = Math.ceil(a.w * R), H = Math.ceil(a.h * R);
     const c = document.createElement('canvas'); c.width = W; c.height = H; const ctx = c.getContext('2d');
     ctx.scale(R, R); drawTextBox(ctx, { ...a, x: 0, y: 0 });
     im = encodeRGBA(ctx.getImageData(0, 0, W, H).data, W, H);
-    S.textImgCache.set(key, im);
+    D.textImgCache.set(key, im);
   }
   return im;
 }
@@ -1069,8 +1186,10 @@ document.addEventListener('keydown', (e) => {
 });
 
 /* ============================== Saving ============================== */
-function setStatus(st, extra) {
-  S.saveState = st;
+function setStatus(st, extra, D = S) {
+  D.saveState = st;
+  renderTabs();
+  if (D !== S) return;
   const el = $('#status'); el.className = 'status';
   const map = {
     saved: ['✓ Saved to Drive', 'saved'], dirty: ['● Unsaved changes', ''], saving: ['⟳ Saving' + (extra ? ' ' + extra : '…'), 'saving'],
@@ -1080,71 +1199,73 @@ function setStatus(st, extra) {
   const [t, c] = map[st] || ['', '']; el.textContent = t; if (c) el.classList.add(c);
 }
 $('#status').onclick = async () => {
-  if (S.saveState === 'auth') { try { await requestToken(''); scheduleSave(0); } catch {} }
-  else if (S.saveState === 'error') scheduleSave(0);
-  else if (S.saveState === 'conflict') resolveConflict();
+  const D = S;
+  if (D.saveState === 'auth') { try { await requestToken(''); for (const d of DOCS) if (d.saveState === 'auth') scheduleSave(0, d); } catch {} }
+  else if (D.saveState === 'error') scheduleSave(0, D);
+  else if (D.saveState === 'conflict') resolveConflict(D);
 };
 function markDirty() {
-  if (S.readOnly) return;
-  S.dirty = true; S.dirtyAt = Date.now();
-  if (!S.saving) setStatus('dirty');
-  scheduleSave(Math.min(20000, Math.max(1500, S.lastSaveMs * 1.2)));
+  const D = S;
+  if (D.readOnly || D === EMPTY) return;
+  D.dirty = true; D.dirtyAt = Date.now();
+  if (!D.saving) setStatus('dirty', null, D);
+  scheduleSave(Math.min(20000, Math.max(1500, D.lastSaveMs * 1.2)), D);
 }
-function scheduleSave(ms) {
-  if (S.readOnly) return;
-  clearTimeout(S.saveTimer);
-  S.saveTimer = setTimeout(doSave, ms);
+function scheduleSave(ms, D = S) {
+  if (D.readOnly || D.closed) return;
+  clearTimeout(D.saveTimer);
+  D.saveTimer = setTimeout(() => doSave(D), ms);
 }
-let flushWaiters = [];
-function flushSave() {
-  if (!S.dirty && !S.saving) return Promise.resolve();
-  return new Promise((res) => { flushWaiters.push(res); if (!S.saving) scheduleSave(0); });
+function flushSave(D = S) {
+  if (!D.dirty && !D.saving) return Promise.resolve();
+  return new Promise((res) => { D.flushWaiters.push(res); if (!D.saving) scheduleSave(0, D); });
 }
-async function doSave() {
-  if (S.saving || !S.dirty || S.readOnly) { if (!S.dirty && !S.saving) { flushWaiters.forEach((r) => r()); flushWaiters = []; } return; }
-  if (S.editing) { scheduleSave(1500); return; }
-  S.saving = true; S.dirty = false;
-  const fileId = S.fileId; const t0 = Date.now();
-  setStatus('saving');
+function releaseWaiters(D) { const w = D.flushWaiters; D.flushWaiters = []; w.forEach((r) => r()); }
+async function doSave(D) {
+  if (D.saving || !D.dirty || D.readOnly || D.closed) { if (!D.dirty && !D.saving) releaseWaiters(D); return; }
+  if (D === S && S.editing) { scheduleSave(1500, D); return; }
+  D.saving = true; D.dirty = false;
+  const fileId = D.fileId; const t0 = Date.now();
+  setStatus('saving', null, D);
   try {
-    await S.docReady;
-    if (!S.doc) throw new Error('File not ready for editing');
+    await D.docReady;
+    if (!D.doc) throw new Error('File not ready for editing');
     if (!DEMO) {
       if (!tokenValid()) throw new AuthError('expired');
       const m = await (await gfetch(`${API}/files/${fileId}?fields=headRevisionId&supportsAllDrives=true`)).json();
-      if (S.rev && m.headRevisionId && m.headRevisionId !== S.rev && !S.forceOverwrite) { const err = new Error('conflict'); err.conflict = true; throw err; }
+      if (D.rev && m.headRevisionId && m.headRevisionId !== D.rev && !D.forceOverwrite) { const err = new Error('conflict'); err.conflict = true; throw err; }
     }
-    const images = new Map(S.images);
-    for (const list of S.annots) for (const a of list) if (a.type === 'text' && a.text) images.set('t:' + a.id, textImage(a));
+    const images = new Map(D.images);
+    for (const list of D.annots) for (const a of list) if (a.type === 'text' && a.text) images.set('t:' + a.id, textImage(a, D));
     const transforms = [];
-    for (const P of S.pages) { await ensurePage(P); transforms.push(P.vp.transform); }
-    const bytes = await buildBytes(S.doc, S.annots, images, transforms);
-    if (fileId !== S.fileId) return;
+    for (const P of D.pages) { await ensurePage(P); transforms.push(P.vp.transform); }
+    const bytes = await buildBytes(D.doc, D.annots, images, transforms);
+    if (D.closed) return;
     if (DEMO) { window.__lastSave = bytes; await new Promise((r) => setTimeout(r, 200)); }
     else {
-      const res = await uploadBytes(fileId, bytes, (p) => setStatus('saving', Math.round(p * 100) + '%'));
-      S.rev = res.headRevisionId || S.rev; S.forceOverwrite = false;
+      const res = await uploadBytes(fileId, bytes, (p) => setStatus('saving', Math.round(p * 100) + '%', D));
+      D.rev = res.headRevisionId || D.rev; D.forceOverwrite = false;
     }
-    S.lastSaveMs = Date.now() - t0;
-    if (!S.dirty) setStatus('saved');
+    D.lastSaveMs = Date.now() - t0;
+    if (!D.dirty) setStatus('saved', null, D);
   } catch (e) {
     console.error('save failed', e);
-    S.dirty = true;
-    if (e instanceof AuthError) setStatus('auth');
-    else if (e.conflict) { setStatus('conflict'); resolveConflict(); }
-    else { setStatus('error'); clearTimeout(S.saveTimer); S.saveTimer = setTimeout(doSave, 15000); }
-    S.saving = false;
-    flushWaiters.forEach((r) => r()); flushWaiters = [];
+    D.dirty = true; D.saving = false;
+    if (e instanceof AuthError) setStatus('auth', null, D);
+    else if (e.conflict) { setStatus('conflict', null, D); if (D === S) resolveConflict(D); }
+    else { setStatus('error', null, D); clearTimeout(D.saveTimer); D.saveTimer = setTimeout(() => doSave(D), 15000); }
+    releaseWaiters(D);
     return;
   }
-  S.saving = false;
-  if (S.dirty) scheduleSave(flushWaiters.length ? 0 : 1500);
-  else { flushWaiters.forEach((r) => r()); flushWaiters = []; }
+  D.saving = false;
+  if (D.dirty) scheduleSave(D.flushWaiters.length ? 0 : 1500, D);
+  else releaseWaiters(D);
+  renderTabs();
 }
-async function resolveConflict() {
-  const v = await modal('This file was modified somewhere else (another device or app) after you opened it here. Saving will overwrite those changes with your version.', [['Overwrite', 'over', 'danger'], ['Reload file (discard my unsaved changes)', 'reload', 'primary']]);
-  if (v === 'over') { S.forceOverwrite = true; scheduleSave(0); }
-  else { const id = S.fileId; S.dirty = false; S.fileId = null; resetViewer(); openFile(id); }
+async function resolveConflict(D = S) {
+  const v = await modal('"' + D.name + '" was modified somewhere else (another device or app) after you opened it here. Saving will overwrite those changes with your version.', [['Overwrite', 'over', 'danger'], ['Reload file (discard my unsaved changes)', 'reload', 'primary']]);
+  if (v === 'over') { D.forceOverwrite = true; scheduleSave(0, D); }
+  else { D.dirty = false; resetDoc(D); if (D === S) loadDoc(D); }
 }
 function uploadBytes(id, bytes, onp) {
   return new Promise(async (res, rej) => {
@@ -1174,11 +1295,11 @@ function uploadBytes(id, bytes, onp) {
 
 /* ============================== Demo / boot ============================== */
 async function openDemo() {
-  show('viewer'); setTool('pointer'); resetViewer(); S.fileId = 'demo'; S.name = 'demo.pdf'; $('#fname').textContent = 'demo.pdf';
-  const bytes = new Uint8Array(await (await fetch(location.hash.includes('saved') && window.__lastSave ? URL.createObjectURL(new Blob([window.__lastSave])) : 'demo.pdf')).arrayBuffer());
-  await loadBytes(bytes, ++S.loadToken);
+  if (location.hash.startsWith('#demo2')) { await openFile('demo'); await openFile('demo2'); return; }
+  await openFile('demo');
 }
-window.__reopenSaved = async () => { const b = window.__lastSave; resetViewer(); S.fileId = 'demo'; await loadBytes(b, ++S.loadToken); };
+window.__reopenSaved = async () => { const b = window.__lastSave; resetDoc(S); S.loading = true; try { await loadBytes(b, ++S.loadToken); } finally { S.loading = false; S.loaded = true; } };
+window.__openFile = openFile; window.__closeTab = (i) => closeTab(DOCS[i]); window.__DOCS = DOCS;
 
 if (!DEMO && (!CONFIG.CLIENT_ID || CONFIG.CLIENT_ID.startsWith('PASTE'))) {
   show('login'); $('#btn-login').disabled = true; $('#login-msg').textContent = 'Client ID is missing in config.js';
