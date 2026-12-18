@@ -1,6 +1,6 @@
 import * as pdfjsLib from 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.min.mjs';
-import { CONFIG } from './config.js';
-import { hasMarker, openDoc, buildBytes, saveOpts } from './pdfio.js';
+import { CONFIG } from './config.js?v=3';
+import { hasMarker, openDoc, buildBytes, saveOpts } from './pdfio.js?v=3';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.worker.min.mjs';
 const DEMO = location.hash.startsWith('#demo');
