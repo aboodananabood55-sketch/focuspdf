@@ -78,7 +78,8 @@ svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 .tool-hl .textLayer ::selection{background:rgba(250,204,21,.55)}
 .textLayer br::selection{background:transparent}
 .textLayer .endOfContent{display:block;position:absolute;inset:100% 0 0;z-index:0;cursor:default;user-select:none}
-.textLayer.selecting .endOfContent{top:0}
+.textLayer .endOfContent.active{top:0}
+.textLayer > :not(.markedContent),.textLayer .markedContent span:not(.markedContent){z-index:1}
 .tool-pen .page,.tool-eraser .page,.tool-hl .page{cursor:crosshair}
 .tool-text .page{cursor:text}.tool-note .page{cursor:copy}
 .tool-pen .textLayer,.tool-eraser .textLayer,.tool-text .textLayer,.tool-note .textLayer{pointer-events:none}
@@ -207,3 +208,4 @@ svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 .split-hint{margin:12px 18px 0;padding:10px 14px;border-radius:10px;background:#e8eefc;color:#1e3a8a;font-size:14px;display:flex;align-items:center;gap:10px}
 .split-hint button{margin-left:auto}
 [data-theme=dark] .split-hint{background:#1e2c4a;color:#c7d7ff}
+.textLayer .endOfContent{z-index:0}

@@ -1,6 +1,6 @@
 import * as pdfjsLib from 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.min.mjs';
-import { CONFIG } from './config.js?v=7';
-import { hasMarker, openDoc, buildBytes, saveOpts } from './pdfio.js?v=7';
+import { CONFIG } from './config.js?v=7.1';
+import { hasMarker, openDoc, buildBytes, saveOpts } from './pdfio.js?v=7.1';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.worker.min.mjs';
 const DEMO = location.hash.startsWith('#demo');
@@ -586,9 +586,9 @@ async function renderPage(P) {
     drawPage(P);
     renderNotes(P); drawFind(P);
     // text layer
-    P.text.innerHTML = ''; P.text.style.setProperty('--scale-factor', scale);
+    TEXTLAYERS.delete(P.text); P.text.innerHTML = ''; P.text.style.setProperty('--scale-factor', scale);
     const tl = new pdfjsLib.TextLayer({ textContentSource: page.streamTextContent(), container: P.text, viewport: page.getViewport({ scale }) });
-    tl.render().catch(() => {});
+    tl.render().then(() => { if (!P.rendered) return; const end = document.createElement('div'); end.className = 'endOfContent'; P.text.append(end); TEXTLAYERS.set(P.text, end); }).catch(() => {});
   } catch (e) {
     if (e && e.name !== 'RenderingCancelledException') console.warn('render', e);
   } finally {
@@ -596,6 +596,75 @@ async function renderPage(P) {
     if (P.rerender) { P.rerender = false; if (P.visible) renderPage(P); }
   }
 }
+/* ---------- smooth text selection (same technique as Firefox's PDF viewer) ---------- */
+const TEXTLAYERS = new Map();
+let prevSelRange = null;
+function resetEnd(end, layer) { layer.append(end); end.style.width = ''; end.style.height = ''; end.classList.remove('active'); }
+document.addEventListener('pointerdown', (e) => {
+  const layer = e.target.closest && e.target.closest('.textLayer');
+  if (layer && !e.shiftKey && e.button === 0) { const sel = getSelection(); if (sel && !sel.isCollapsed) sel.removeAllRanges(); }
+  if (layer && TEXTLAYERS.has(layer)) TEXTLAYERS.get(layer).classList.add('active');
+}, true);
+document.addEventListener('pointerup', () => { TEXTLAYERS.forEach(resetEnd); });
+document.addEventListener('selectionchange', () => {
+  const sel = document.getSelection();
+  if (!sel || sel.rangeCount === 0) { TEXTLAYERS.forEach(resetEnd); prevSelRange = null; return; }
+  const range = sel.getRangeAt(0);
+  for (const [layer, end] of TEXTLAYERS) { if (range.intersectsNode(layer)) end.classList.add('active'); else resetEnd(end, layer); }
+  const modifyStart = prevSelRange && (range.compareBoundaryPoints(Range.END_TO_END, prevSelRange) === 0 || range.compareBoundaryPoints(Range.START_TO_END, prevSelRange) === 0);
+  let anchor = modifyStart ? range.startContainer : range.endContainer;
+  if (anchor.nodeType === Node.TEXT_NODE) anchor = anchor.parentNode;
+  const layer = anchor && anchor.parentElement && anchor.parentElement.closest('.textLayer');
+  const end = layer && TEXTLAYERS.get(layer);
+  if (end && anchor !== end) {
+    end.style.width = layer.style.width; end.style.height = layer.style.height;
+    anchor.parentElement.insertBefore(end, modifyStart ? anchor : anchor.nextSibling);
+  }
+  prevSelRange = range.cloneRange();
+});
+// Double-click selects the whole word, even when the PDF splits a word across several text pieces.
+const WORDCH = /[\p{L}\p{N}_'’\-]/u;
+document.addEventListener('dblclick', (e) => {
+  const span = e.target.closest && e.target.closest('.textLayer span');
+  if (!span) return;
+  const pos = document.caretPositionFromPoint ? document.caretPositionFromPoint(e.clientX, e.clientY) : null;
+  const cr = pos ? null : (document.caretRangeFromPoint && document.caretRangeFromPoint(e.clientX, e.clientY));
+  let node = pos ? pos.offsetNode : cr && cr.startContainer, off = pos ? pos.offset : cr && cr.startOffset;
+  if (!node || node.nodeType !== Node.TEXT_NODE || !node.parentElement.closest('.textLayer')) { node = span.firstChild; off = 0; if (!node) return; }
+  const layer = node.parentElement.closest('.textLayer');
+  const nodes = [...layer.querySelectorAll('span')].map((sp) => sp.firstChild).filter((n) => n && n.nodeType === Node.TEXT_NODE);
+  let ni = nodes.indexOf(node); if (ni < 0) return;
+  const txt = (n) => n.nodeValue;
+  if (off >= txt(node).length) off = txt(node).length - 1;
+  if (off < 0 || !WORDCH.test(txt(node)[off] || '')) { if (off > 0 && WORDCH.test(txt(node)[off - 1] || '')) off--; else return; }
+  const sameLine = (a, b) => {
+    const ra = a.parentElement.getBoundingClientRect(), rb = b.parentElement.getBoundingClientRect();
+    const h = Math.min(ra.height, rb.height) || 1;
+    return Math.abs(ra.top - rb.top) < h * 0.5 && Math.abs(rb.left - ra.right) < h * 0.35;
+  };
+  // walk backwards
+  let sNode = node, sOff = off, si = ni;
+  for (;;) {
+    while (sOff > 0 && WORDCH.test(txt(sNode)[sOff - 1])) sOff--;
+    if (sOff > 0 || si === 0) break;
+    const prev = nodes[si - 1]; const pt = txt(prev);
+    if (!pt || !WORDCH.test(pt[pt.length - 1]) || !sameLine(prev, sNode)) break;
+    si--; sNode = prev; sOff = pt.length;
+  }
+  // walk forwards
+  let eNode = node, eOff = off, ei = ni;
+  for (;;) {
+    while (eOff < txt(eNode).length && WORDCH.test(txt(eNode)[eOff])) eOff++;
+    if (eOff < txt(eNode).length || ei === nodes.length - 1) break;
+    const next = nodes[ei + 1]; const nt = txt(next);
+    if (!nt || !WORDCH.test(nt[0]) || !sameLine(eNode, next)) break;
+    ei++; eNode = next; eOff = 0;
+  }
+  const r = document.createRange(); r.setStart(sNode, sOff); r.setEnd(eNode, eOff);
+  const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
+  if (S.tool === 'pointer') setTimeout(showSelMenu, 0);
+});
+
 /* ---------- night mode: invert the page, keep pictures in their real colors ---------- */
 function mmul(m, n) {
   return [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
@@ -673,7 +742,7 @@ function inkColor(hex) {
 
 function unrenderPage(P) {
   if (!P.rendered) return;
-  P.rendered = false; P.canvas.width = 0; P.hlc.width = 0; P.ink.width = 0; P.text.innerHTML = ''; P.notes.innerHTML = '';
+  P.rendered = false; P.canvas.width = 0; P.hlc.width = 0; P.ink.width = 0; TEXTLAYERS.delete(P.text); P.text.innerHTML = ''; P.notes.innerHTML = '';
 }
 
 function setScale(s, keepFit) {
