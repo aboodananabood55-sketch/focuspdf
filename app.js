@@ -1,6 +1,6 @@
 import * as pdfjsLib from 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.min.mjs';
-import { CONFIG } from './config.js?v=16';
-import { hasMarker, openDoc, buildBytes, saveOpts, shapeGeom, hlBand, ulLine } from './pdfio.js?v=16';
+import { CONFIG } from './config.js?v=17';
+import { hasMarker, openDoc, buildBytes, saveOpts, shapeGeom, hlBand, ulLine } from './pdfio.js?v=17';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.worker.min.mjs';
 const DEMO = location.hash.startsWith('#demo');
@@ -44,6 +44,107 @@ function hostToken() {
     const run = hostRun(); if (!run) return rej(new Error('host not ready'));
     run.withSuccessHandler(res).withFailureHandler((e) => rej(new Error((e && e.message) || 'host'))).getToken();
   });
+}
+/* ============================== Cross-device sync (Apps Script link only) ==============================
+   Open tabs, active tab, reading position per file, bookmarks and display settings are mirrored to the
+   user's own Apps Script UserProperties, so the laptop, phone and tablet continue where the last one stopped. */
+const SYNC_RE = /^fp_(tabs|activeTab|pos_[\w-]+|bm_[\w-]+|theme|warm|tr_src|tr_tl|style|web_tab)$/;
+const SY = { ts: {}, dirty: {}, timer: 0, applying: false, lastPull: 0, pulling: null, lastUser: Date.now(), dev: '' };
+const LS_SET = Storage.prototype.setItem, LS_REM = Storage.prototype.removeItem;
+if (HOSTED) {
+  try { SY.ts = JSON.parse(localStorage.getItem('fp_sync_ts') || '{}') || {}; } catch {}
+  SY.dev = localStorage.getItem('fp_dev') || (Math.random().toString(36).slice(2) + Date.now().toString(36));
+  LS_SET.call(localStorage, 'fp_dev', SY.dev);
+  const first = !localStorage.getItem('fp_sync_ts');
+  Storage.prototype.setItem = function (k, v) { LS_SET.call(this, k, v); if (this === localStorage && !SY.applying && SYNC_RE.test(k)) syncMark(k, String(v)); };
+  Storage.prototype.removeItem = function (k) { LS_REM.call(this, k); if (this === localStorage && !SY.applying && SYNC_RE.test(k)) syncMark(k, null); };
+  if (first) { const t = Date.now() - 60000; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (SYNC_RE.test(k)) { SY.ts[k] = t; SY.dirty[k] = { v: localStorage.getItem(k), t, d: SY.dev }; } } saveSyncTs(); setTimeout(syncPush, 4000); }
+  addEventListener('pagehide', () => syncPush());
+  document.addEventListener('visibilitychange', () => { if (document.hidden) syncPush(); else syncFromOtherDevice('visible'); });
+  addEventListener('focus', () => syncFromOtherDevice('focus'));
+  for (const ev of ['pointerdown', 'keydown', 'wheel']) addEventListener(ev, () => { const idle = Date.now() - SY.lastUser; SY.lastUser = Date.now(); if (idle > 20000) syncFromOtherDevice('back'); }, { capture: true, passive: true });
+  setInterval(() => { if (!document.hidden && Date.now() - SY.lastUser > 20000) syncFromOtherDevice('idle'); }, 45000);
+}
+function saveSyncTs() { LS_SET.call(localStorage, 'fp_sync_ts', JSON.stringify(SY.ts)); }
+function syncMark(k, v) {
+  const t = Math.max(Date.now(), (SY.ts[k] || 0) + 1);
+  SY.ts[k] = t; SY.dirty[k] = { v, t, d: SY.dev }; saveSyncTs();
+  clearTimeout(SY.timer); SY.timer = setTimeout(syncPush, 2500);
+}
+function syncPush() {
+  clearTimeout(SY.timer);
+  const ch = SY.dirty; if (!Object.keys(ch).length) return;
+  const run = hostRun(); if (!run) { SY.timer = setTimeout(syncPush, 3000); return; }
+  SY.dirty = {};
+  const back = () => { for (const k in ch) if (!SY.dirty[k] || SY.dirty[k].t < ch[k].t) SY.dirty[k] = ch[k]; SY.timer = setTimeout(syncPush, 15000); };
+  try { run.withSuccessHandler(() => {}).withFailureHandler(back).setSync(JSON.stringify(ch)); } catch { back(); }
+}
+// Fetch the shared state; newer values (by timestamp) replace local ones. Resolves to the changed items.
+function syncPull(timeout = 6000) {
+  if (!HOSTED) return Promise.resolve({});
+  if (SY.pulling) return SY.pulling;
+  SY.pulling = new Promise((res) => {
+    const run = hostRun(); let done = false;
+    const fin = (out) => { if (done) return; done = true; SY.pulling = null; res(out); };
+    if (!run) return fin({});
+    setTimeout(() => fin({}), timeout);
+    try { run.withSuccessHandler((json) => {
+      const changed = {};
+      let all = {}; try { all = JSON.parse(json || '{}'); } catch {}
+      SY.applying = true;
+      try {
+        for (const k in all) {
+          if (!SYNC_RE.test(k)) continue;
+          let it; try { it = JSON.parse(all[k]); } catch { continue; }
+          if (!it || !(it.t > (SY.ts[k] || 0)) || (SY.dirty[k] && SY.dirty[k].t >= it.t)) continue;
+          if (it.v == null) localStorage.removeItem(k); else localStorage.setItem(k, it.v);
+          SY.ts[k] = it.t; changed[k] = it;
+        }
+      } finally { SY.applying = false; }
+      saveSyncTs(); SY.lastPull = Date.now(); fin(changed);
+    }).withFailureHandler(() => fin({})).getSync(); } catch { fin({}); }
+  });
+  return SY.pulling;
+}
+// Coming back to this device: take over what was opened / scrolled / edited on the other one.
+async function syncFromOtherDevice(why) {
+  if (!HOSTED || DEMO || !route.synced || Date.now() - SY.lastPull < 4000) return;
+  syncPush();
+  const ch = await syncPull();
+  const other = Object.values(ch).some((it) => it.d !== SY.dev);
+  // display settings
+  if (ch.fp_theme || ch.fp_warm) { PREF.theme = localStorage.getItem('fp_theme') || 'system'; PREF.warm = +(localStorage.getItem('fp_warm') || 0); applyTheme(); }
+  // tabs
+  if (ch.fp_tabs) {
+    let list = []; try { list = JSON.parse(localStorage.getItem('fp_tabs') || '[]'); } catch {}
+    const ids = list.map((t) => t.id);
+    for (const t of list) if (t.id && !DOCS.find((d) => d.fileId === t.id)) DOCS.push(newDoc(t.id, t.name));
+    for (const D of [...DOCS]) if (!ids.includes(D.fileId) && D !== S && !D.dirty && !D.saving && !D.loading) { if (SPLIT && SPLIT.includes(D)) continue; destroyDoc(D); D.closed = true; D.el.remove(); DOCS.splice(DOCS.indexOf(D), 1); }
+    DOCS.sort((a, b) => { const ia = ids.indexOf(a.fileId), ib = ids.indexOf(b.fileId); return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib); });
+    renderTabs();
+  }
+  // jump to the tab / page the other device was on; reload files it changed (only if nothing unsaved here)
+  const act = ch.fp_activeTab && localStorage.getItem('fp_activeTab');
+  const jump = act && other && DOCS.find((d) => d.fileId === act) && (S === EMPTY || S.fileId !== act || $('#viewer').classList.contains('hidden')) && !(S && S.editing);
+  if (jump) { await refreshChangedDocs(true); location.hash = '#/f/' + act; return; }
+  await refreshChangedDocs(false);
+  if (S && S !== EMPTY && S.pages && S.pages.length && ch['fp_pos_' + S.fileId] && ch['fp_pos_' + S.fileId].d !== SY.dev && !S.editing) {
+    let p = null; try { p = JSON.parse(localStorage.getItem('fp_pos_' + S.fileId)); } catch {}
+    if (p) { if (p.scale && Math.abs(p.scale - S.scale) > 0.01) setScale(p.scale); scrollToPage(p.page || 0, p.frac || 0); $('#pageinput').value = currentPage() + 1; }
+  }
+}
+async function refreshChangedDocs(leaving) {
+  for (const D of DOCS) {
+    if (!D.loaded || D.loading || D.dirty || D.saving || !D.rev || D.closed) continue;
+    try {
+      const m = await (await gfetch(`${API}/files/${D.fileId}?fields=headRevisionId&supportsAllDrives=true`)).json();
+      if (!m.headRevisionId || m.headRevisionId === D.rev || D.dirty || D.saving) continue;
+      const visible = !leaving && D === S && !$('#viewer').classList.contains('hidden');
+      if (D === S && !visible) { D.stale = true; continue; } // reloaded when this tab is shown again
+      resetDoc(D);
+      if (visible) { toast('Updated from your other device'); loadDoc(D); }
+    } catch {}
+  }
 }
 async function requestToken(prompt) {
   if (HOSTED) {
@@ -134,6 +235,11 @@ async function route() {
     if (!tokenValid()) { showLogin(); return; }
     if (!localStorage.getItem('fp_email')) loadAbout();
     else $('#acct-email').textContent = localStorage.getItem('fp_email');
+    if (HOSTED && !route.synced) {
+      loading('Syncing with your other devices…');
+      const ch = await syncPull(4000); route.synced = true; loading(false);
+      if (ch.fp_theme || ch.fp_warm) { PREF.theme = localStorage.getItem('fp_theme') || 'system'; PREF.warm = +(localStorage.getItem('fp_warm') || 0); applyTheme(); }
+    }
     restoreTabs();
     const ids = takeDriveState();
     if (ids) {
@@ -447,6 +553,7 @@ async function openFile(id) {
   if (PENDING_SPLIT && !PENDING_SPLIT.closed && PENDING_SPLIT !== D) { SPLIT = [PENDING_SPLIT, D]; }
   PENDING_SPLIT = null; $('#split-hint').classList.add('hidden');
   if (!activate(D)) { location.hash = S !== EMPTY ? '#/f/' + S.fileId : '#/'; return; }
+  if (D.stale && !D.dirty && !D.saving && !D.loading) { D.stale = false; resetDoc(D); toast('Updated from your other device'); }
   if (!D.loaded && !D.loading) await loadDoc(D);
 }
 async function closeTab(D) {
