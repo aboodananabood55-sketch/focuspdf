@@ -1,6 +1,6 @@
 import * as pdfjsLib from 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.min.mjs';
-import { CONFIG } from './config.js?v=12';
-import { hasMarker, openDoc, buildBytes, saveOpts, shapeGeom, hlBand, ulLine } from './pdfio.js?v=12';
+import { CONFIG } from './config.js?v=13';
+import { hasMarker, openDoc, buildBytes, saveOpts, shapeGeom, hlBand, ulLine } from './pdfio.js?v=13';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.worker.min.mjs';
 const DEMO = location.hash.startsWith('#demo');
@@ -1300,6 +1300,8 @@ const ICON = {
   bm: '<svg viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4z"/></svg>',
   snip: '<svg viewBox="0 0 24 24"><path d="M6 2v14a2 2 0 002 2h14"/><path d="M18 22V8a2 2 0 00-2-2H2"/></svg>',
   hl: '<span class="hlchip">H</span>', ul: '<u style="font-weight:700">U</u>',
+  translate: '<svg viewBox="0 0 24 24"><path d="M4 5h9"/><path d="M8.5 3v2"/><path d="M11 5c-1 4-4 7-7 8"/><path d="M6 9c1.5 2 3.5 3.5 6 4"/><path d="M13 21l4-9 4 9"/><path d="M14.5 18h5"/></svg>',
+  speak: '<svg viewBox="0 0 24 24"><path d="M11 5L6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 010 7"/><path d="M18.5 5.5a9 9 0 010 13"/></svg>',
 };
 function hideCtx() { const m = document.getElementById('ctxmenu'); if (m) m.remove(); }
 function showCtx(cx, cy, items) {
@@ -1376,6 +1378,8 @@ pagesEl.addEventListener('contextmenu', (e) => {
       items.push({ icon: ICON.ul, label: 'Underline', key: 'U', run: () => annotateSelection('ul') });
     }
     items.push({ icon: ICON.copy, label: 'Copy', key: 'Ctrl+C', run: () => { const t = getSelection().toString(); try { document.execCommand('copy'); } catch {} if (navigator.clipboard) navigator.clipboard.writeText(t).catch(() => {}); getSelection().removeAllRanges(); toast('Copied'); } });
+    items.push({ icon: ICON.translate, label: 'Translate & define', run: () => { const an = selectionAnchor(); if (an) openTranslate(an); } });
+    items.push({ icon: ICON.speak, label: 'Read aloud', run: () => { const t = getSelection().toString().replace(/\s+/g, ' ').trim(); if (t) speak(t); } });
     items.push({ icon: ICON.search, label: 'Search Google', run: () => { const t = getSelection().toString().trim(); if (t) window.open('https://www.google.com/search?q=' + encodeURIComponent(t), '_blank', 'noopener'); } });
     items.push('-');
   }
@@ -1580,7 +1584,7 @@ function showSelMenu() {
   const m = $('#selmenu');
   const rects = selectionRects();
   if (!rects) { m.classList.add('hidden'); return; }
-  m.querySelectorAll('[data-act]').forEach((b) => b.classList.toggle('hidden', S.readOnly && b.dataset.act !== 'copy' && b.dataset.act !== 'search'));
+  m.querySelectorAll('[data-act]').forEach((b) => b.classList.toggle('hidden', S.readOnly && !['copy', 'search', 'translate', 'speak'].includes(b.dataset.act)));
   m.classList.remove('hidden');
   const last = rects[rects.length - 1], first = rects[0];
   const mw = m.offsetWidth, mh = m.offsetHeight;
@@ -1606,6 +1610,8 @@ $('#selmenu').addEventListener('click', (e) => {
     if (q) window.open('https://www.google.com/search?q=' + encodeURIComponent(q.slice(0, 500)), '_blank', 'noopener');
     return;
   }
+  if (act === 'translate') { const an = selectionAnchor(); hideSelMenu(); if (an) openTranslate(an); return; }
+  if (act === 'speak') { const t = getSelection().toString().replace(/\s+/g, ' ').trim(); hideSelMenu(); if (t) speak(t); return; }
   if (act === 'hl') annotateSelection('hlr');
   else if (act === 'ul') annotateSelection('ul');
   else if (act === 'note') {
@@ -2210,6 +2216,187 @@ function exitSplit() {
 $('#btn-split').onclick = (e) => { e.stopPropagation(); const m = $('#splitmenu'); if (m.classList.contains('hidden')) { renderSplitMenu(); m.classList.remove('hidden'); } else m.classList.add('hidden'); };
 document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#splitmenu') && !e.target.closest('#btn-split')) $('#splitmenu').classList.add('hidden'); });
 $('#split-cancel').onclick = () => { PENDING_SPLIT = null; $('#split-hint').classList.add('hidden'); };
+
+
+/* ============================== Translate, define & read aloud ============================== */
+const LANGS = [['en', 'English'], ['ar', 'Arabic'], ['de', 'German'], ['fr', 'French'], ['es', 'Spanish'], ['tr', 'Turkish']];
+const TR = { src: localStorage.getItem('fp_tr_src') || 'en', tl: localStorage.getItem('fp_tr_tl') || 'ar' };
+const SPEECH_LANG = { en: 'en-US', ar: 'ar-SA', de: 'de-DE', fr: 'fr-FR', es: 'es-ES', tr: 'tr-TR' };
+const isArabic = (t) => /[\u0600-\u06FF]/.test(t);
+function speak(text, lang) {
+  lang = lang || (isArabic(text) ? 'ar' : TR.src === 'auto' ? 'en' : TR.src);
+  try {
+    const synth = window.speechSynthesis;
+    if (!synth) throw new Error('no speech');
+    synth.cancel();
+    const u = new SpeechSynthesisUtterance(text.slice(0, 2000));
+    u.lang = SPEECH_LANG[lang] || lang; u.rate = 0.95;
+    const voices = synth.getVoices();
+    const v = voices.find((x) => x.lang === u.lang && /Google/.test(x.name)) || voices.find((x) => x.lang && x.lang.startsWith(lang));
+    if (v) u.voice = v;
+    synth.speak(u);
+  } catch {
+    const a = new Audio('https://translate.google.com/translate_tts?ie=UTF-8&client=gtx&tl=' + lang + '&q=' + encodeURIComponent(text.slice(0, 200)));
+    a.play().catch(() => toast('Could not read aloud'));
+  }
+}
+if (window.speechSynthesis) speechSynthesis.getVoices();
+// Where the current selection is: page, a spot for a note, and screen position for the popup.
+function selectionAnchor() {
+  const rects = selectionRects(); if (!rects) return null;
+  const text = getSelection().toString().replace(/\s+/g, ' ').trim(); if (!text) return null;
+  const r = rects[rects.length - 1], f = rects[0];
+  const P = S.pages.find((p) => { const bb = p.el.getBoundingClientRect(); return r.top >= bb.top - 2 && r.top <= bb.bottom; });
+  if (!P) return null;
+  const bb = P.el.getBoundingClientRect();
+  return {
+    text: text.slice(0, 1000), P, D: S,
+    nx: round(Math.min(P.w - NOTE_DEF, (r.right - bb.left) / S.scale + 2)),
+    ny: round((r.top - bb.top) / S.scale - NOTE_DEF / 2 + r.height / S.scale / 2),
+    left: f.left, top: f.top, bottom: r.bottom,
+  };
+}
+function addNoteText(an, text) {
+  if (S !== an.D || S.readOnly) { toast(S.readOnly ? 'This file is read-only' : 'Switch back to that file first'); return; }
+  const a = { id: rid(), type: 'note', x: an.nx, y: an.ny, s: NOTE_DEF, text };
+  pushUndo(); addAnnot(an.P.i, a); toast('Added as a note');
+}
+function copyText(t) {
+  const done = () => toast('Copied');
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(done).catch(() => fallbackCopy(t));
+  else fallbackCopy(t);
+  function fallbackCopy(x) { const ta = document.createElement('textarea'); ta.value = x; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); done(); } catch {} ta.remove(); }
+}
+function closeTranslate() { const p = document.getElementById('trpop'); if (p) p.remove(); }
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#trpop')) closeTranslate(); }, true);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeTranslate(); }, true);
+
+async function fetchJSON(url) { const r = await fetch(url); if (!r.ok) throw new Error(r.status); return r.json(); }
+async function googleTranslate(text, sl, tl) {
+  const u = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${sl}&tl=${tl}&hl=en&dt=t&dt=bd&dt=md&dt=rm&dj=1&q=` + encodeURIComponent(text);
+  return fetchJSON(u);
+}
+async function getDefinitions(text, g) {
+  const out = [];
+  const word = text.trim();
+  const single = /^[A-Za-z][A-Za-z'\-]*$/.test(word);
+  if (single) {
+    try {
+      const j = await fetchJSON('https://api.dictionaryapi.dev/api/v2/entries/en/' + encodeURIComponent(word.toLowerCase()));
+      for (const e of j) for (const m of e.meanings || []) for (const d of (m.definitions || []).slice(0, 2)) {
+        out.push({ pos: m.partOfSpeech, def: d.definition, ex: d.example, src: 'Dictionary' });
+      }
+    } catch {}
+  }
+  if (!out.length && g && g.definitions) {
+    for (const d of g.definitions) for (const en of (d.entry || []).slice(0, 2)) out.push({ pos: d.pos, def: en.gloss, ex: en.example, src: 'Google' });
+  }
+  if (!out.length && /^[A-Za-z][A-Za-z0-9'\- ]{1,60}$/.test(word) && word.split(' ').length <= 5) {
+    try {
+      const j = await fetchJSON('https://en.wikipedia.org/api/rest_v1/page/summary/' + encodeURIComponent(word.replace(/ /g, '_')));
+      if (j.extract && j.type !== 'disambiguation') out.push({ pos: '', def: j.extract.split(/(?<=\.)\s/).slice(0, 2).join(' '), src: 'Wikipedia', url: j.content_urls && j.content_urls.desktop && j.content_urls.desktop.page });
+    } catch {}
+  }
+  return out.slice(0, 6);
+}
+function langSelect(cur, withAuto, onChange) {
+  const s = document.createElement('select'); s.className = 'tr-lang';
+  for (const [c, n] of (withAuto ? [['auto', 'Detect language']] : []).concat(LANGS)) { const o = document.createElement('option'); o.value = c; o.textContent = n; if (c === cur) o.selected = true; s.appendChild(o); }
+  s.onchange = () => onChange(s.value);
+  s.addEventListener('pointerdown', (e) => e.stopPropagation());
+  return s;
+}
+function iconBtn(html, title, fn, cls = '') {
+  const b = document.createElement('button'); b.className = 'tr-ib ' + cls; b.innerHTML = html; b.title = title;
+  b.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); });
+  b.onclick = (e) => { e.stopPropagation(); fn(); };
+  return b;
+}
+async function openTranslate(an) {
+  closeTranslate();
+  getSelection().removeAllRanges();
+  const pop = document.createElement('div'); pop.id = 'trpop'; pop.className = 'trpop';
+  document.body.appendChild(pop);
+  const place = () => {
+    const w = pop.offsetWidth, h = pop.offsetHeight;
+    let x = Math.max(8, Math.min(an.left, innerWidth - w - 8));
+    let y = an.bottom + 10; if (y + h > innerHeight - 8) y = Math.max(8, an.top - h - 10);
+    pop.style.left = x + 'px'; pop.style.top = y + 'px';
+  };
+  const render = async () => {
+    const sl = isArabic(an.text) ? 'ar' : TR.src;
+    const tl = isArabic(an.text) && TR.tl === 'ar' ? 'en' : TR.tl;
+    pop.innerHTML = '';
+    const head = document.createElement('div'); head.className = 'tr-head';
+    head.appendChild(langSelect(sl, true, (v) => { TR.src = v; localStorage.setItem('fp_tr_src', v); render(); }));
+    head.appendChild(iconBtn('×', 'Close', closeTranslate, 'tr-x'));
+    pop.appendChild(head);
+    const src = document.createElement('div'); src.className = 'tr-src';
+    src.appendChild(iconBtn(ICON.speak, 'Read aloud', () => speak(an.text, sl === 'auto' ? undefined : sl)));
+    const st = document.createElement('div'); st.className = 'tr-word'; st.textContent = an.text.length > 140 ? an.text.slice(0, 140) + '…' : an.text; st.dir = 'auto';
+    src.appendChild(st); pop.appendChild(src);
+    const ph = document.createElement('div'); ph.className = 'tr-phon'; pop.appendChild(ph);
+    const tlRow = document.createElement('div'); tlRow.className = 'tr-tlrow';
+    tlRow.appendChild(langSelect(tl, false, (v) => { TR.tl = v; localStorage.setItem('fp_tr_tl', v); render(); }));
+    pop.appendChild(tlRow);
+    const body = document.createElement('div'); body.className = 'tr-body'; body.innerHTML = '<div class="tr-load">Translating…</div>';
+    pop.appendChild(body);
+    place();
+    let g = null;
+    try { g = await googleTranslate(an.text, sl, tl); } catch (e) { body.innerHTML = '<div class="tr-load">Could not reach Google Translate. Check your internet.</div>'; place(); }
+    if (!document.body.contains(pop)) return;
+    body.innerHTML = '';
+    if (g) {
+      const trans = (g.sentences || []).map((x) => x.trans || '').join('').trim();
+      const translit = (g.sentences || []).map((x) => x.src_translit || '').join('').trim();
+      if (translit) ph.textContent = translit;
+      const tr = document.createElement('div'); tr.className = 'tr-main';
+      tr.appendChild(iconBtn(ICON.speak, 'Read translation aloud', () => speak(trans, tl)));
+      const tt = document.createElement('div'); tt.className = 'tr-trans'; tt.textContent = trans; tt.dir = 'auto'; tr.appendChild(tt);
+      const acts = document.createElement('div'); acts.className = 'tr-acts';
+      acts.appendChild(iconBtn(ICON.copy, 'Copy translation', () => copyText(trans)));
+      acts.appendChild(iconBtn(ICON.note, 'Add translation as a note', () => addNoteText(an, an.text + ' — ' + trans)));
+      tr.appendChild(acts); body.appendChild(tr);
+      if (g.dict && g.dict.length) {
+        const dl = document.createElement('div'); dl.className = 'tr-dict';
+        for (const d of g.dict.slice(0, 4)) {
+          const row = document.createElement('div'); row.className = 'tr-drow';
+          const terms = (d.terms || []).slice(0, 6);
+          const sep = isArabic(terms[0] || '') ? '، ' : ', ';
+          row.innerHTML = `<span class="tr-pos">${esc(d.pos || '')}</span><span class="tr-terms" dir="auto">${esc(terms.join(sep))}</span>`;
+          dl.appendChild(row);
+        }
+        body.appendChild(dl);
+      }
+    }
+    place();
+    // definitions (English)
+    if (sl === 'en' || (sl === 'auto' && g && g.src === 'en') || (g && g.src === 'en') || /^[A-Za-z]/.test(an.text) && !isArabic(an.text)) {
+      const dh = document.createElement('div'); dh.className = 'tr-sec'; dh.textContent = 'Definition'; body.appendChild(dh);
+      const dbox = document.createElement('div'); dbox.className = 'tr-defs'; dbox.innerHTML = '<div class="tr-load">Looking up…</div>'; body.appendChild(dbox); place();
+      const defs = await getDefinitions(an.text, g);
+      if (!document.body.contains(pop)) return;
+      dbox.innerHTML = '';
+      if (!defs.length) dbox.innerHTML = '<div class="tr-load">No definition found.</div>';
+      for (const d of defs) {
+        const row = document.createElement('div'); row.className = 'tr-def';
+        const txt = document.createElement('div'); txt.className = 'tr-deftext';
+        txt.innerHTML = (d.pos ? `<span class="tr-pos">${esc(d.pos)}</span> ` : '') + esc(d.def) + (d.ex ? `<div class="tr-ex">“${esc(d.ex)}”</div>` : '') + `<div class="tr-srcname">${esc(d.src)}${d.url ? ` · <a href="${esc(d.url)}" target="_blank" rel="noopener">read more</a>` : ''}</div>`;
+        const acts = document.createElement('div'); acts.className = 'tr-acts';
+        acts.appendChild(iconBtn(ICON.copy, 'Copy definition', () => copyText(d.def)));
+        acts.appendChild(iconBtn(ICON.note, 'Add definition as a note', () => addNoteText(an, an.text + ': ' + d.def)));
+        row.append(txt, acts); dbox.appendChild(row);
+      }
+      place();
+    }
+    const foot = document.createElement('div'); foot.className = 'tr-foot';
+    foot.innerHTML = `<span>GOOGLE TRANSLATE</span><a href="https://translate.google.com/?sl=${sl}&tl=${tl}&text=${encodeURIComponent(an.text)}&op=translate" target="_blank" rel="noopener">MORE »</a>`;
+    pop.appendChild(foot); place();
+  };
+  pop.addEventListener('pointerdown', (e) => e.stopPropagation());
+  pop.addEventListener('keydown', (e) => e.stopPropagation());
+  await render();
+}
 
 /* ============================== Keyboard ============================== */
 // Alt+1..9 = tab N, Alt+←/→ = previous/next tab (works everywhere, also while typing)

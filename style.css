@@ -274,3 +274,30 @@ svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 .thk{display:inline-block;width:14px;background:currentColor;border-radius:2px;vertical-align:middle}
 .thk.hlth{background:#f5c400}
 .fsize .finp{width:46px}
+/* translate popup */
+.trpop{position:fixed;z-index:70;width:380px;max-width:calc(100vw - 16px);max-height:min(560px,calc(100vh - 16px));overflow:auto;background:var(--card,#fff);color:var(--text);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 34px rgba(0,0,0,.22);padding:12px 14px 8px;font-size:14px}
+.tr-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}
+.tr-lang{border:1px solid var(--line);background:var(--bg);color:var(--text);border-radius:6px;font:inherit;font-size:12.5px;padding:4px 6px}
+.tr-x{font-size:20px;line-height:1}
+.tr-ib{border:0;background:none;width:28px;height:28px;border-radius:7px;cursor:pointer;color:var(--muted);display:flex;align-items:center;justify-content:center;flex:none;padding:0}
+.tr-ib:hover{background:var(--bg);color:var(--text)}.tr-ib svg{width:17px;height:17px}
+.tr-src{display:flex;align-items:center;gap:6px}
+.tr-word{font-size:22px;font-weight:500;word-break:break-word}
+.tr-phon{color:var(--muted);font-size:13px;margin:0 0 6px 36px}
+.tr-tlrow{margin:10px 0 4px}
+.tr-main{display:flex;align-items:center;gap:6px}
+.tr-trans{font-size:21px;flex:1;word-break:break-word}
+.tr-acts{display:flex;gap:2px;flex:none}
+.tr-dict{margin:6px 0 4px 34px}
+.tr-drow{display:flex;gap:10px;font-size:13.5px;padding:2px 0}
+.tr-pos{font-style:italic;color:var(--muted);font-size:12.5px;min-width:44px}
+.tr-terms{flex:1}
+.tr-sec{margin:12px 0 4px;font-size:11.5px;letter-spacing:.06em;color:var(--muted);text-transform:uppercase;border-top:1px solid var(--line);padding-top:10px}
+.tr-def{display:flex;gap:6px;align-items:flex-start;padding:6px 0;border-bottom:1px dashed var(--line)}
+.tr-def:last-child{border-bottom:0}
+.tr-deftext{flex:1;line-height:1.5;user-select:text}
+.tr-ex{color:var(--muted);font-size:12.5px;margin-top:2px}
+.tr-srcname{color:var(--muted);font-size:11px;margin-top:2px}.tr-srcname a{color:var(--accent)}
+.tr-load{color:var(--muted);font-size:13px;padding:6px 0}
+.tr-foot{display:flex;justify-content:space-between;font-size:11.5px;color:var(--muted);border-top:1px solid var(--line);margin-top:8px;padding-top:8px;letter-spacing:.04em}
+.tr-foot a{color:var(--muted);text-decoration:none}.tr-foot a:hover{color:var(--accent)}
