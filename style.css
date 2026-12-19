@@ -271,3 +271,6 @@ svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 .note{border-radius:2px}
 .note::after{width:56%;height:36%;border-top-width:max(1px,.09em);border-bottom-width:max(1px,.09em)}
 .page .notes{z-index:3}
+.thk{display:inline-block;width:14px;background:currentColor;border-radius:2px;vertical-align:middle}
+.thk.hlth{background:#f5c400}
+.fsize .finp{width:46px}

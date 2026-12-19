@@ -110,6 +110,14 @@ function inv(T, x, y) {
   return [(d * (x - e) - c * (y - g)) / det, (-b * (x - e) + a * (y - g)) / det];
 }
 
+// Highlight band for a text rect: hf < 1 = thinner marker along the bottom of the line, hf > 1 = taller than the line.
+export function hlBand([x0, y0, x1, y1], hf) {
+  hf = hf || 1; const h = y1 - y0;
+  if (hf < 1) return [x0, y1 - h * hf, x1, y1];
+  const ex = h * (hf - 1) / 2; return [x0, y0 - ex, x1, y1 + ex];
+}
+// Underline position and thickness (lw = chosen thickness in points; old underlines keep the automatic one).
+export function ulLine(y0, y1, lw) { const h = y1 - y0; return [y1 - h * 0.1, lw || Math.max(0.8, h * 0.075)]; }
 export function hexToRgb(hex) {
   const h = hex.replace('#', '');
   return [0, 2, 4].map((i) => parseInt(h.substr(i, 2), 16) / 255);
@@ -222,7 +230,8 @@ function makeAnnot(ctx, a, T, images, created) {
     const op = a.opacity || 0.55;
     const quads = [], all = [];
     let s = `q /GS0 gs ${f(r)} ${f(g)} ${f(b)} rg`;
-    for (const [x0, y0, x1, y1] of a.rects) {
+    for (const rr of a.rects) {
+      const [x0, y0, x1, y1] = hlBand(rr, a.hf);
       const tl = P(x0, y0), tr = P(x1, y0), bl = P(x0, y1), br = P(x1, y1);
       all.push(tl, tr, bl, br);
       quads.push(...tl, ...tr, ...bl, ...br);
@@ -238,7 +247,7 @@ function makeAnnot(ctx, a, T, images, created) {
     const quads = [], all = [];
     let s = `q ${f(r)} ${f(g)} ${f(b)} rg`;
     for (const [x0, y0, x1, y1] of a.rects) {
-      const h = y1 - y0, ly = y1 - h * 0.1, t = Math.max(0.8, h * 0.075);
+      const [ly, t] = ulLine(y0, y1, a.lw);
       const tl = P(x0, ly - t / 2), tr = P(x1, ly - t / 2), bl = P(x0, ly + t / 2), br = P(x1, ly + t / 2);
       const q = [P(x0, y0), P(x1, y0), P(x0, y1), P(x1, y1)];
       all.push(...q); quads.push(...q[0], ...q[1], ...q[2], ...q[3]);

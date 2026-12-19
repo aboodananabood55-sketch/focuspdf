@@ -1,6 +1,6 @@
 import * as pdfjsLib from 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.min.mjs';
-import { CONFIG } from './config.js?v=11';
-import { hasMarker, openDoc, buildBytes, saveOpts, shapeGeom } from './pdfio.js?v=11';
+import { CONFIG } from './config.js?v=12';
+import { hasMarker, openDoc, buildBytes, saveOpts, shapeGeom, hlBand, ulLine } from './pdfio.js?v=12';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.worker.min.mjs';
 const DEMO = location.hash.startsWith('#demo');
@@ -289,7 +289,9 @@ const TOOLSTYLE = JSON.parse(localStorage.getItem('fp_style') || 'null') || {
   hl: { color: '#ffe24a', width: 14 },
   text: { color: '#1f2328', width: 14 },
 };
-if (!TOOLSTYLE.ul) TOOLSTYLE.ul = { color: '#e53935', width: 1 };
+if (!TOOLSTYLE.ul) TOOLSTYLE.ul = { color: '#e53935', width: 1.2 };
+if (TOOLSTYLE.ul.width === 1) TOOLSTYLE.ul.width = 1.2;
+if (!TOOLSTYLE.hl.hf) TOOLSTYLE.hl.hf = 1;
 if (!TOOLSTYLE.shape) TOOLSTYLE.shape = { kind: 'arrow' };
 const PALETTE = {
   pen: ['#1f2328', '#e53935', '#1e63d6', '#16a34a', '#8e24aa'],
@@ -870,10 +872,10 @@ function drawAnnot(ctx, a, D = S) {
     ctx.stroke();
   } else if (a.type === 'hlr') {
     ctx.fillStyle = a.color; ctx.globalAlpha = (a.opacity || 0.55) * 1.15;
-    for (const [x0, y0, x1, y1] of a.rects) ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+    for (const rr of a.rects) { const [x0, y0, x1, y1] = hlBand(rr, a.hf); ctx.fillRect(x0, y0, x1 - x0, y1 - y0); }
   } else if (a.type === 'ul') {
     ctx.fillStyle = inkColor(a.color);
-    for (const [x0, y0, x1, y1] of a.rects) { const [ly, t] = ulLine(y0, y1); ctx.fillRect(x0, ly - t / 2, x1 - x0, t); }
+    for (const [x0, y0, x1, y1] of a.rects) { const [ly, t] = ulLine(y0, y1, a.lw); ctx.fillRect(x0, ly - t / 2, x1 - x0, t); }
   } else if (a.type === 'img') {
     const im = D.images.get(a.key);
     if (im && im.bmp) ctx.drawImage(im.bmp, a.x, a.y, a.w, a.h);
@@ -889,7 +891,6 @@ function drawAnnot(ctx, a, D = S) {
   }
   ctx.restore();
 }
-function ulLine(y0, y1) { const h = y1 - y0; return [y1 - h * 0.1, Math.max(0.8, h * 0.075)]; }
 const FONT = '"Segoe UI", Tahoma, "Noto Sans Arabic", Arial, sans-serif';
 const PAD = 3;
 function layoutText(ctx, a) {
@@ -1014,6 +1015,11 @@ function renderStyle() {
   }
   wd.classList.toggle('hidden', !WIDTHS[k]);
   if (k === 'text') { wd.appendChild(fontSizeControl(() => curFontSize(), (v) => setFontSize(v))); return; }
+  if (k === 'ul') { wd.classList.remove('hidden'); wd.appendChild(ulCtl(() => TOOLSTYLE.ul.width, (v) => setStyleVal('ul', 'width', v))); return; }
+  if (k === 'hl') {
+    wd.appendChild(hfCtl(() => TOOLSTYLE.hl.hf || 1, (v) => { setStyleVal('hl', 'hf', v); setStyleVal('hl', 'width', Math.round(14 * v * 10) / 10); }));
+    return;
+  }
   (WIDTHS[k] || []).forEach((w, i) => {
     const b = document.createElement('button'); b.className = 'wd' + (TOOLSTYLE[k].width === w ? ' active' : '');
     const s = document.createElement('span'); s.style.height = (k === 'text' ? [3, 5, 8] : [2, 4, 7])[i] + 'px'; b.appendChild(s);
@@ -1040,6 +1046,39 @@ function setFontSize(v) {
   if (S.tool === 'text') renderStyle();
 }
 function bumpFont(dir) { setFontSize(fontStep(curFontSize(), dir)); }
+// Generic  [−] [value] [+]  control.
+function stepper({ get, set, step, fmt = (v) => v, parse = (t) => parseFloat(t), title = '', dec = '−', inc = '+' }) {
+  const wrap = document.createElement('div'); wrap.className = 'fsize'; wrap.title = title;
+  const d = document.createElement('button'); d.className = 'fbtn'; d.innerHTML = dec;
+  const inp = document.createElement('input'); inp.className = 'finp'; inp.value = fmt(get()); inp.inputMode = 'decimal';
+  const i = document.createElement('button'); i.className = 'fbtn'; i.innerHTML = inc;
+  for (const b of [d, i]) b.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); });
+  const upd = () => { inp.value = fmt(get()); };
+  d.onclick = (e) => { e.stopPropagation(); set(step(get(), -1)); upd(); };
+  i.onclick = (e) => { e.stopPropagation(); set(step(get(), 1)); upd(); };
+  inp.addEventListener('pointerdown', (e) => e.stopPropagation());
+  inp.onkeydown = (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') { const v = parse(inp.value); if (!isNaN(v)) set(v); upd(); inp.blur(); }
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); set(step(get(), e.key === 'ArrowUp' ? 1 : -1)); upd(); }
+  };
+  inp.onchange = () => { const v = parse(inp.value); if (!isNaN(v)) set(v); upd(); };
+  wrap.append(d, inp, i);
+  return wrap;
+}
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+// Underline thickness (points)
+const ulStep = (v, dir) => clamp(Math.round((v + dir * (v < 2 ? 0.2 : 0.5)) * 10) / 10, 0.4, 8);
+const ulCtl = (get, set) => stepper({ get, set, step: ulStep, fmt: (v) => (+v).toFixed(1), title: 'Underline thickness', dec: '<span class="thk" style="height:1px"></span>', inc: '<span class="thk" style="height:4px"></span>' });
+// Highlight height (% of the line)
+const hfStep = (v, dir) => clamp(Math.round((v + dir * 0.1) * 10) / 10, 0.2, 1.6);
+const hfCtl = (get, set) => stepper({ get, set, step: hfStep, fmt: (v) => Math.round(v * 100) + '%', parse: (t) => parseFloat(t) / 100, title: 'Highlight height (thin marker ↔ taller than the line)', dec: '<span class="thk hlth" style="height:4px"></span>', inc: '<span class="thk hlth" style="height:11px"></span>' });
+// Pen / freehand highlighter / shape stroke width (points)
+const wStep = (v, dir) => clamp(Math.round((v + dir * (v < 2 ? 0.25 : v < 6 ? 0.5 : v < 16 ? 1 : 2)) * 100) / 100, 0.5, 40);
+const wCtl = (get, set) => stepper({ get, set, step: wStep, fmt: (v) => +(+v).toFixed(2), title: 'Thickness', dec: '<span class="thk" style="height:1px"></span>', inc: '<span class="thk" style="height:4px"></span>' });
+function setStyleVal(k, prop, v) {
+  TOOLSTYLE[k][prop] = v; persistStyle();
+}
 // [A−] [ 14 ] [A+]
 function fontSizeControl(get, set) {
   const wrap = document.createElement('div'); wrap.className = 'fsize'; wrap.title = 'Font size (Ctrl+[ / Ctrl+])';
@@ -1146,10 +1185,15 @@ function showSel() {
     if (a.type === 'hlr' || a.type === 'ul') {
       btn('tb', a.type === 'hlr' ? 'Change to underline' : 'Change to highlight', a.type === 'hlr' ? '<u>U</u>' : '<span class="hlchip">H</span>', () => {
         pushUndo();
-        if (a.type === 'hlr') { a.type = 'ul'; a.color = TOOLSTYLE.ul.color; delete a.opacity; } else { a.type = 'hlr'; a.color = TOOLSTYLE.hl.color; a.opacity = 0.55; }
+        if (a.type === 'hlr') { a.type = 'ul'; a.color = TOOLSTYLE.ul.color; delete a.opacity; delete a.hf; a.lw = TOOLSTYLE.ul.width; } else { a.type = 'hlr'; a.color = TOOLSTYLE.hl.color; a.opacity = 0.55; delete a.lw; if (TOOLSTYLE.hl.hf !== 1) a.hf = TOOLSTYLE.hl.hf; }
         drawPage(P); markDirty(); showSel();
       });
     }
+    const sizeCtl = (ctl) => { ctl.classList.add('in-sel'); bar.appendChild(ctl); };
+    const commitSize = (fn) => (v) => { pushUndo(); fn(v); drawPage(P); markDirty(); showSel(); };
+    if (a.type === 'ul') sizeCtl(ulCtl(() => a.lw || ulLine(a.rects[0][1], a.rects[0][3])[1], commitSize((v) => { a.lw = clamp(v, 0.4, 8); TOOLSTYLE.ul.width = a.lw; persistStyle(); })));
+    if (a.type === 'hlr') sizeCtl(hfCtl(() => a.hf || 1, commitSize((v) => { a.hf = clamp(v, 0.2, 1.6); TOOLSTYLE.hl.hf = a.hf; persistStyle(); })));
+    if (a.type === 'hl' || a.type === 'ink' || a.type === 'shape') sizeCtl(wCtl(() => a.width, commitSize((v) => { a.width = clamp(v, 0.5, 40); })));
     if (a.type === 'text') {
       const fc = fontSizeControl(() => a.size, (v) => { S.sel = { pi, a }; setFontSize(v); });
       fc.classList.add('in-sel'); bar.appendChild(fc);
@@ -1601,7 +1645,7 @@ function annotateSelection(type) {
   pushUndo();
   for (const [pi, list] of byPage) {
     const a = { id: rid(), type, color: TOOLSTYLE[type === 'ul' ? 'ul' : 'hl'].color, rects: mergeRects(list).map((r) => r.map(round)) };
-    if (type === 'hlr') a.opacity = 0.55;
+    if (type === 'hlr') { a.opacity = 0.55; if (TOOLSTYLE.hl.hf !== 1) a.hf = TOOLSTYLE.hl.hf; } else a.lw = TOOLSTYLE.ul.width;
     addAnnot(pi, a);
   }
 }
