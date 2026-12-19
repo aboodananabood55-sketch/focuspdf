@@ -1,6 +1,6 @@
 import * as pdfjsLib from 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.min.mjs';
-import { CONFIG } from './config.js?v=9';
-import { hasMarker, openDoc, buildBytes, saveOpts, shapeGeom } from './pdfio.js?v=9';
+import { CONFIG } from './config.js?v=10';
+import { hasMarker, openDoc, buildBytes, saveOpts, shapeGeom } from './pdfio.js?v=10';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.worker.min.mjs';
 const DEMO = location.hash.startsWith('#demo');
@@ -995,6 +995,7 @@ function renderStyle() {
     b.onclick = () => { TOOLSTYLE[k].color = c; persistStyle(); renderStyle(); applyStyleToSel(); }; sw.appendChild(b);
   }
   wd.classList.toggle('hidden', !WIDTHS[k]);
+  if (k === 'text') { wd.appendChild(fontSizeControl(() => curFontSize(), (v) => setFontSize(v))); return; }
   (WIDTHS[k] || []).forEach((w, i) => {
     const b = document.createElement('button'); b.className = 'wd' + (TOOLSTYLE[k].width === w ? ' active' : '');
     const s = document.createElement('span'); s.style.height = (k === 'text' ? [3, 5, 8] : [2, 4, 7])[i] + 'px'; b.appendChild(s);
@@ -1003,9 +1004,42 @@ function renderStyle() {
   });
 }
 document.querySelectorAll('#shapekinds [data-kind]').forEach((b) => b.onclick = () => { TOOLSTYLE.shape.kind = b.dataset.kind; persistStyle(); renderStyle(); });
+/* ---------- font size for text boxes ---------- */
+const FONT_MIN = 6, FONT_MAX = 96;
+function fontStep(v, dir) { const st = v < 12 ? 1 : v < 24 ? 2 : v < 48 ? 4 : 8; return Math.max(FONT_MIN, Math.min(FONT_MAX, v + dir * st)); }
+function curFontSize() {
+  if (S.editing && S.editing.a.type === 'text') return S.editing.a.size;
+  if (S.sel && S.sel.a.type === 'text') return S.sel.a.size;
+  return TOOLSTYLE.text.width;
+}
+function setFontSize(v) {
+  v = Math.round(Math.max(FONT_MIN, Math.min(FONT_MAX, +v || 14)));
+  TOOLSTYLE.text.width = v; persistStyle();
+  if (S.editing && S.editing.a.type === 'text') S.editing.setSize(v);
+  else if (S.sel && S.sel.a.type === 'text' && !S.readOnly) {
+    const { pi, a } = S.sel; if (a.size !== v) { pushUndo(); a.size = v; a.h = round(textHeight(a)); drawPage(S.pages[pi]); markDirty(); showSel(); }
+  }
+  if (S.tool === 'text') renderStyle();
+}
+function bumpFont(dir) { setFontSize(fontStep(curFontSize(), dir)); }
+// [A−] [ 14 ] [A+]
+function fontSizeControl(get, set) {
+  const wrap = document.createElement('div'); wrap.className = 'fsize'; wrap.title = 'Font size (Ctrl+[ / Ctrl+])';
+  const dec = document.createElement('button'); dec.className = 'fbtn'; dec.innerHTML = '<span style="font-size:11px">A</span>−';
+  const inp = document.createElement('input'); inp.className = 'finp'; inp.value = get(); inp.inputMode = 'numeric';
+  const inc = document.createElement('button'); inc.className = 'fbtn'; inc.innerHTML = '<span style="font-size:15px">A</span>+';
+  for (const b of [dec, inc]) b.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); });
+  dec.onclick = (e) => { e.stopPropagation(); set(fontStep(get(), -1)); inp.value = get(); };
+  inc.onclick = (e) => { e.stopPropagation(); set(fontStep(get(), 1)); inp.value = get(); };
+  inp.addEventListener('pointerdown', (e) => e.stopPropagation());
+  inp.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') { set(inp.value); inp.value = get(); inp.blur(); } if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); set(fontStep(get(), e.key === 'ArrowUp' ? 1 : -1)); inp.value = get(); } };
+  inp.onchange = () => { set(inp.value); inp.value = get(); };
+  wrap.append(dec, inp, inc);
+  return wrap;
+}
 function persistStyle() { localStorage.setItem('fp_style', JSON.stringify(TOOLSTYLE)); }
 function applyStyleToSel() {
-  if (S.editing && S.editing.a.type === 'text') { S.editing.restyle(); return; }
+  if (S.editing && S.editing.a.type === 'text') { S.editing.setColor(TOOLSTYLE.text.color); return; }
 }
 const DRAWTOOLS = ['pen', 'hl', 'eraser', 'shape', 'snip'];
 function updateTouch() {
@@ -1098,6 +1132,11 @@ function showSel() {
         drawPage(P); markDirty(); showSel();
       });
     }
+    if (a.type === 'text') {
+      const fc = fontSizeControl(() => a.size, (v) => { S.sel = { pi, a }; setFontSize(v); });
+      fc.classList.add('in-sel'); bar.appendChild(fc);
+      btn('tb', 'Edit text (double-click)', '<svg viewBox="0 0 24 24"><path d="M16.5 3.5a2.1 2.1 0 013 3L7.5 18.5 3 20l1.5-4.5z"/></svg>', () => editText(P, a));
+    }
     btn('tb del', 'Delete (Del)', '<svg viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg>', () => { pushUndo(); removeAnnot(pi, a); });
     box.appendChild(bar);
     if (a.type === 'img' || a.type === 'text') {
@@ -1166,17 +1205,121 @@ pagesEl.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     const a = hitTest(P.i, x, y, tol, ['text']);
     if (a) return editText(P, a);
-    const st = TOOLSTYLE.text;
-    const na = { id: rid(), type: 'text', x: round(x), y: round(y - st.width * 0.7), w: 220, h: st.width * 1.3 + PAD * 2, text: '', size: st.width, color: st.color };
-    pushUndo(); S.annots[P.i].push(na); editText(P, na, true);
+    createTextAt(P, x, y);
     return;
   }
   if (t === 'note') {
     e.preventDefault();
-    const a = { id: rid(), type: 'note', x: round(x - NOTE / 2), y: round(y - NOTE / 2), text: '' };
-    pushUndo(); addAnnot(P.i, a);
-    setTool('pointer'); setTimeout(() => openNote(P, a), 0);
+    createNoteAt(P, x, y);
+    setTool('pointer');
   }
+});
+function createTextAt(P, x, y) {
+  const st = TOOLSTYLE.text;
+  const na = { id: rid(), type: 'text', x: round(x), y: round(y - st.width * 0.7), w: Math.min(260, P.w - x - 4) > 60 ? 220 : Math.max(60, P.w - x - 4), h: st.width * 1.3 + PAD * 2, text: '', size: st.width, color: st.color };
+  pushUndo(); S.annots[P.i].push(na); editText(P, na, true);
+}
+function createNoteAt(P, x, y) {
+  const a = { id: rid(), type: 'note', x: round(x - NOTE / 2), y: round(y - NOTE / 2), text: '' };
+  pushUndo(); addAnnot(P.i, a);
+  setTimeout(() => openNote(P, a), 0);
+}
+
+/* ---------- right-click menu ---------- */
+const ICON = {
+  text: '<svg viewBox="0 0 24 24"><path d="M5 7V4h14v3"/><path d="M9 20h6"/><path d="M12 4v16"/></svg>',
+  note: '<svg viewBox="0 0 24 24"><path d="M15.5 3H5a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2V8.5z"/><path d="M15 3v6h6"/></svg>',
+  image: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="M21 15l-3.1-3.1a2 2 0 00-2.8 0L6 21"/></svg>',
+  paste: '<svg viewBox="0 0 24 24"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 012 2v14a2 2 0 01-2 2H6a2 2 0 01-2-2V6a2 2 0 012-2h2"/></svg>',
+  copy: '<svg viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 012-2h10"/></svg>',
+  search: '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>',
+  trash: '<svg viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg>',
+  edit: '<svg viewBox="0 0 24 24"><path d="M16.5 3.5a2.1 2.1 0 013 3L7.5 18.5 3 20l1.5-4.5z"/></svg>',
+  bm: '<svg viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4z"/></svg>',
+  snip: '<svg viewBox="0 0 24 24"><path d="M6 2v14a2 2 0 002 2h14"/><path d="M18 22V8a2 2 0 00-2-2H2"/></svg>',
+  hl: '<span class="hlchip">H</span>', ul: '<u style="font-weight:700">U</u>',
+};
+function hideCtx() { const m = document.getElementById('ctxmenu'); if (m) m.remove(); }
+function showCtx(cx, cy, items) {
+  hideCtx();
+  const m = document.createElement('div'); m.id = 'ctxmenu'; m.className = 'ctxmenu';
+  for (const it of items) {
+    if (it === '-') { const hr = document.createElement('div'); hr.className = 'cm-sep'; m.appendChild(hr); continue; }
+    const b = document.createElement('button'); b.className = 'cm-item' + (it.danger ? ' danger' : '');
+    b.innerHTML = `<span class="cm-ic">${it.icon || ''}</span><span class="cm-l">${it.label}</span>${it.key ? `<span class="cm-k">${it.key}</span>` : ''}`;
+    b.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); });
+    b.onclick = (e) => { e.stopPropagation(); hideCtx(); it.run(); };
+    m.appendChild(b);
+  }
+  document.body.appendChild(m);
+  const w = m.offsetWidth, h = m.offsetHeight;
+  m.style.left = Math.min(cx, innerWidth - w - 6) + 'px';
+  m.style.top = (cy + h > innerHeight - 6 ? Math.max(6, cy - h) : cy) + 'px';
+}
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#ctxmenu')) hideCtx(); }, true);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideCtx(); }, true);
+document.addEventListener('scroll', hideCtx, { passive: true, capture: true });
+window.addEventListener('blur', hideCtx);
+async function pasteFromClipboard(P, x, y) {
+  S.lastPos = { pi: P.i, x, y, t: Date.now() };
+  try {
+    if (!navigator.clipboard || !navigator.clipboard.read) throw new Error('no api');
+    const items = await navigator.clipboard.read();
+    for (const it of items) {
+      const type = it.types.find((t) => t.startsWith('image/'));
+      if (type) { addImage(await it.getType(type)); return; }
+    }
+    for (const it of items) if (it.types.includes('text/plain')) {
+      const txt = (await (await it.getType('text/plain')).text()).trim();
+      if (txt) {
+        const st = TOOLSTYLE.text;
+        const a = { id: rid(), type: 'text', x: round(x), y: round(y), w: Math.min(360, P.w * 0.6), h: 0, text: txt, size: st.width, color: st.color };
+        a.h = round(textHeight(a)); pushUndo(); addAnnot(P.i, a); setTool('pointer'); select(P.i, a); return;
+      }
+    }
+    toast('Clipboard is empty');
+  } catch (e) { toast('Press Ctrl+V to paste here'); }
+}
+pagesEl.addEventListener('contextmenu', (e) => {
+  if (e.shiftKey) return;                      // Shift + right-click = the browser's own menu
+  const P = pageFromEvent(e);
+  if (!P) return;
+  e.preventDefault();
+  hideSelMenu();
+  if (S.editing) S.editing.commit();
+  const [x, y] = pagePoint(P, e);
+  S.lastPos = { pi: P.i, x, y, t: Date.now() };
+  const items = [];
+  const ro = S.readOnly;
+  // text selected → act on the selection
+  const rects = selectionRects();
+  if (rects && rects.length) {
+    if (!ro) {
+      items.push({ icon: ICON.hl, label: 'Highlight', key: 'H', run: () => annotateSelection('hlr') });
+      items.push({ icon: ICON.ul, label: 'Underline', key: 'U', run: () => annotateSelection('ul') });
+    }
+    items.push({ icon: ICON.copy, label: 'Copy', key: 'Ctrl+C', run: () => { const t = getSelection().toString(); try { document.execCommand('copy'); } catch {} if (navigator.clipboard) navigator.clipboard.writeText(t).catch(() => {}); getSelection().removeAllRanges(); toast('Copied'); } });
+    items.push({ icon: ICON.search, label: 'Search Google', run: () => { const t = getSelection().toString().trim(); if (t) window.open('https://www.google.com/search?q=' + encodeURIComponent(t), '_blank', 'noopener'); } });
+    items.push('-');
+  }
+  // an annotation under the cursor
+  const hitA = hitTest(P.i, x, y, 6 / S.scale);
+  if (hitA && !ro) {
+    select(P.i, hitA);
+    if (hitA.type === 'text') items.push({ icon: ICON.edit, label: 'Edit text', run: () => editText(P, hitA) });
+    items.push({ icon: ICON.trash, label: 'Delete', key: 'Del', danger: true, run: () => { pushUndo(); removeAnnot(P.i, hitA); } });
+    items.push('-');
+  }
+  if (!ro) {
+    items.push({ icon: ICON.text, label: 'Add text here', key: 'T', run: () => { setTool('pointer'); createTextAt(P, x, y); } });
+    items.push({ icon: ICON.note, label: 'Add note here', key: 'N', run: () => createNoteAt(P, x, y) });
+    items.push({ icon: ICON.paste, label: 'Paste here', key: 'Ctrl+V', run: () => pasteFromClipboard(P, x, y) });
+    items.push({ icon: ICON.image, label: 'Insert image from file…', run: () => { S.lastPos = { pi: P.i, x, y, t: Date.now() }; $('#file-input').click(); } });
+    items.push('-');
+  }
+  if (typeof setTool === 'function' && document.querySelector('.tool[data-tool="snip"]')) items.push({ icon: ICON.snip, label: 'Snip area as image', key: 'S', run: () => setTool('snip') });
+  items.push({ icon: ICON.bm, label: getBookmarks().includes(P.i) ? 'Remove bookmark' : 'Bookmark this page', key: 'B', run: () => { scrollToPage(P.i, Math.max(0, (S.el.scrollTop - P.el.offsetTop) / P.el.offsetHeight)); toggleBookmark(); } });
+  showCtx(e.clientX, e.clientY, items);
 });
 pagesEl.addEventListener('dblclick', (e) => {
   const P = pageFromEvent(e); if (!P || S.tool !== 'pointer' || S.readOnly) return;
@@ -1345,7 +1488,7 @@ document.addEventListener('pointerup', (e) => {
     setTimeout(() => annotateSelection(type), 0);
     return;
   }
-  if (S.tool === 'pointer' && e.target.closest && e.target.closest('#pages')) setTimeout(showSelMenu, 10);
+  if (e.button === 0 && S.tool === 'pointer' && e.target.closest && e.target.closest('#pages')) setTimeout(showSelMenu, 10);
 });
 function selectionRects() {
   const sel = getSelection(); if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
@@ -1459,6 +1602,8 @@ function editText(P, a, isNew) {
   const ed = {
     a, pi: P.i,
     restyle() { a.color = TOOLSTYLE.text.color; a.size = TOOLSTYLE.text.width; place(); },
+    setSize(v) { a.size = v; place(); },
+    setColor(c) { a.color = c; place(); },
     commit() {
       if (S.editing !== ed) return; S.editing = null;
       a.text = ta.value.replace(/\s+$/, ''); ta.remove();
@@ -1470,8 +1615,16 @@ function editText(P, a, isNew) {
   };
   S.editing = ed;
   ta.oninput = place;
-  ta.onkeydown = (e) => { if (e.key === 'Escape') { e.preventDefault(); ed.commit(); } e.stopPropagation(); };
-  ta.onblur = () => setTimeout(() => ed.commit(), 0);
+  ta.onkeydown = (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); ed.commit(); }
+    else if ((e.ctrlKey || e.metaKey) && (e.code === 'BracketRight' || e.code === 'BracketLeft')) { e.preventDefault(); bumpFont(e.code === 'BracketRight' ? 1 : -1); }
+    else if ((e.ctrlKey || e.metaKey) && e.code === 'KeyS') { e.preventDefault(); ed.commit(); scheduleSave(0); }
+    e.stopPropagation();
+  };
+  ta.onblur = (ev) => {
+    const toBar = ev.relatedTarget && ev.relatedTarget.closest && ev.relatedTarget.closest('#toolbar');
+    setTimeout(() => { ed.commit(); if (toBar && a.text && S.annots[P.i].includes(a)) select(P.i, a); }, 0);
+  };
   P.el.appendChild(ta); place(); drawPage(P);
   const foc = () => { ta.focus({ preventScroll: true }); ta.setSelectionRange(ta.value.length, ta.value.length); };
   foc(); setTimeout(foc, 0);
@@ -2004,22 +2157,28 @@ document.addEventListener('keydown', (e) => {
   if ($('#viewer').classList.contains('hidden')) return;
   const typing = e.target.closest && e.target.closest('textarea, input');
   const mod = e.ctrlKey || e.metaKey;
-  if (mod && e.key.toLowerCase() === 'f') { e.preventDefault(); openFind(); return; }
-  if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); if (S.editing) S.editing.commit(); if (!S.dirty && !S.saving) toast(S.readOnly ? 'This file is read-only' : 'All changes saved ✓'); else scheduleSave(0); return; }
+  // Use the physical key (e.code) so shortcuts work with an Arabic keyboard layout too.
+  const kc = /^Key([A-Z])$/.exec(e.code || '');
+  const L = kc ? kc[1].toLowerCase() : (e.key || '').toLowerCase();
+  const dg = /^(?:Digit|Numpad)([0-9])$/.exec(e.code || '');
+  const D1 = dg ? dg[1] : e.key;
+  if (mod && (e.code === 'BracketRight' || e.code === 'BracketLeft') && (S.editing && S.editing.a.type === 'text' || (S.sel && S.sel.a.type === 'text'))) { e.preventDefault(); bumpFont(e.code === 'BracketRight' ? 1 : -1); return; }
+  if (mod && L === 'f') { e.preventDefault(); openFind(); return; }
+  if (mod && L === 's') { e.preventDefault(); if (S.editing) S.editing.commit(); if (!S.dirty && !S.saving) toast(S.readOnly ? 'This file is read-only' : 'All changes saved ✓'); else scheduleSave(0); return; }
   if (typing) return;
-  if (mod && !e.shiftKey && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); return; }
-  if (mod && (e.key.toLowerCase() === 'y' || (e.shiftKey && e.key.toLowerCase() === 'z'))) { e.preventDefault(); redo(); return; }
-  if (mod && (e.key === '=' || e.key === '+')) { e.preventDefault(); setScale(S.scale * 1.15); return; }
-  if (mod && e.key === '-') { e.preventDefault(); setScale(S.scale / 1.15); return; }
-  if (mod && e.key === '0') { e.preventDefault(); $('#zoomval').click(); return; }
+  if (mod && !e.shiftKey && L === 'z') { e.preventDefault(); undo(); return; }
+  if (mod && (L === 'y' || (e.shiftKey && L === 'z'))) { e.preventDefault(); redo(); return; }
+  if (mod && (e.key === '=' || e.key === '+' || e.code === 'Equal' || e.code === 'NumpadAdd')) { e.preventDefault(); setScale(S.scale * 1.15); return; }
+  if (mod && (e.key === '-' || e.code === 'Minus' || e.code === 'NumpadSubtract')) { e.preventDefault(); setScale(S.scale / 1.15); return; }
+  if (mod && (e.key === '0' || e.code === 'Digit0' || e.code === 'Numpad0')) { e.preventDefault(); $('#zoomval').click(); return; }
   if (mod || e.altKey) return;
   if ((e.key === 'Delete' || e.key === 'Backspace') && S.sel && !S.readOnly) { e.preventDefault(); pushUndo(); removeAnnot(S.sel.pi, S.sel.a); return; }
   if (e.key === 'Escape') { if (READING) { setReading(false); return; } clearSel(); if (S.tool !== 'pointer') setTool('pointer'); return; }
-  const key = e.key.toLowerCase();
+  const key = L;
   if (key === 'f') { e.preventDefault(); setReading(!READING); return; }
   if (key === 'b') { toggleBookmark(); return; }
-  if (/^[1-5]$/.test(e.key)) {
-    const k = styleKey(); const c = k && PALETTE[k][+e.key - 1];
+  if (/^[1-5]$/.test(D1)) {
+    const k = styleKey(); const c = k && PALETTE[k][+D1 - 1];
     if (c) { TOOLSTYLE[k].color = c; persistStyle(); renderStyle(); applyStyleToSel(); }
     return;
   }
