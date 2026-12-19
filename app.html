@@ -7,8 +7,8 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%232563eb'/%3E%3Cpath d='M7 5h7l3 3v11H7z' fill='white'/%3E%3C/svg%3E">
 <style>
   html,body{margin:0;height:100%;overflow:hidden;background:#1b1d21}
-  /* Google's "created by an Apps Script user" bar is the top 45px of the page — push it out of view. */
-  iframe{position:fixed;left:0;top:-45px;width:100vw;height:calc(100vh + 45px);border:0}
+  /* Inside this frame Google does not show its "created by an Apps Script user" bar, so the app fills the window. */
+  iframe{position:fixed;inset:0;width:100vw;height:100vh;border:0}
 </style>
 </head>
 <body>
