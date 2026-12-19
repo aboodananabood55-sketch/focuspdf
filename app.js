@@ -1,6 +1,6 @@
 import * as pdfjsLib from 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.min.mjs';
-import { CONFIG } from './config.js?v=23';
-import { hasMarker, openDoc, buildBytes, saveOpts, shapeGeom, hlBand, ulLine } from './pdfio.js?v=23';
+import { CONFIG } from './config.js?v=24';
+import { hasMarker, openDoc, buildBytes, saveOpts, shapeGeom, hlBand, ulLine } from './pdfio.js?v=24';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.worker.min.mjs';
 const DEMO = location.hash.startsWith('#demo');
@@ -48,7 +48,7 @@ function hostToken() {
 /* ============================== Cross-device sync (Apps Script link only) ==============================
    Open tabs, active tab, reading position per file, bookmarks and display settings are mirrored to the
    user's own Apps Script UserProperties, so the laptop, phone and tablet continue where the last one stopped. */
-const SYNC_RE = /^fp_(tabs|activeTab|pos_[\w-]+|bm_[\w-]+|theme|warm|tr_src|tr_tl|style|web_tab)$/;
+const SYNC_RE = /^fp_(tabs|activeTab|pos_[\w-]+|bm_[\w-]+|theme|warm|tr_src|tr_tl|style|web_tab|colors)$/;
 const SY = { ts: {}, dirty: {}, timer: 0, applying: false, lastPull: 0, pulling: null, lastUser: Date.now(), dev: '' };
 const LS_SET = Storage.prototype.setItem, LS_REM = Storage.prototype.removeItem;
 if (HOSTED) {
@@ -433,12 +433,35 @@ if (!TOOLSTYLE.ul) TOOLSTYLE.ul = { color: '#e53935', width: 1.2 };
 if (TOOLSTYLE.ul.width === 1) TOOLSTYLE.ul.width = 1.2;
 if (!TOOLSTYLE.hl.hf) TOOLSTYLE.hl.hf = 1;
 if (!TOOLSTYLE.shape) TOOLSTYLE.shape = { kind: 'arrow' };
+if (!TOOLSTYLE.shared) { TOOLSTYLE.shared = 1; TOOLSTYLE.hl.color = '#ffd23f'; TOOLSTYLE.ul.color = '#ffd23f'; }
 const PALETTE = {
   pen: ['#1f2328', '#e53935', '#1e63d6', '#16a34a', '#8e24aa'],
-  hl: ['#ffe24a', '#7ee081', '#ff9ec8', '#7cc6ff', '#ffb35c'],
   text: ['#1f2328', '#e53935', '#1e63d6', '#16a34a'],
-  ul: ['#e53935', '#1e63d6', '#16a34a', '#1f2328', '#8e24aa'],
 };
+// Highlight and underline share one set of colours (and the current colour), so a phrase can be
+// highlighted and underlined in the same colour. Colours readable both as a highlight and as a line.
+PALETTE.hl = PALETTE.ul = ['#ffd23f', '#4cc764', '#ff6fae', '#3f9bff', '#ff8a3d', '#e53935'];
+// Custom colours picked with "+" (any colour), remembered and shown after the main ones.
+let CUSTOM = []; try { CUSTOM = JSON.parse(localStorage.getItem('fp_colors') || '[]') || []; } catch {}
+function paletteFor(k) { const base = PALETTE[k] || []; return [...base, ...CUSTOM.filter((c) => !base.includes(c))]; }
+function rememberColor(c) { c = c.toLowerCase(); CUSTOM = [c, ...CUSTOM.filter((x) => x !== c)].slice(0, 5); localStorage.setItem('fp_colors', JSON.stringify(CUSTOM)); }
+function setToolColor(k, c) { TOOLSTYLE[k].color = c; if (k === 'hl' || k === 'ul') { TOOLSTYLE.hl.color = c; TOOLSTYLE.ul.color = c; } persistStyle(); }
+// "+" button: opens the browser's full colour picker (spectrum, hex code, brightness) next to the button.
+const COLORIN = Object.assign(document.createElement('input'), { type: 'color' });
+COLORIN.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;border:0;padding:0';
+document.body.appendChild(COLORIN);
+function plusSwatch(cur, onPick) {
+  const b = document.createElement('button'); b.className = 'sw sw-plus'; b.title = 'Any colour…'; b.textContent = '+';
+  const open = (e) => {
+    e.preventDefault(); e.stopPropagation();
+    const r = b.getBoundingClientRect(); COLORIN.style.left = r.left + 'px'; COLORIN.style.top = r.bottom + 'px';
+    COLORIN.value = /^#[0-9a-f]{6}$/i.test(cur || '') ? cur : '#ffd23f';
+    COLORIN.onchange = () => { const c = COLORIN.value.toLowerCase(); rememberColor(c); onPick(c); };
+    COLORIN.click();
+  };
+  b.onpointerdown = open; b.onclick = (e) => e.preventDefault();
+  return b;
+}
 const WIDTHS = { pen: [1.2, 2, 3.5], hl: [9, 14, 22], text: [11, 14, 20] };
 
 /* ---------- open / close ---------- */
@@ -1167,10 +1190,11 @@ function renderStyle() {
   document.querySelectorAll('#shapekinds [data-kind]').forEach((b) => b.classList.toggle('active', b.dataset.kind === TOOLSTYLE.shape.kind));
   if (!k) return;
   sw.innerHTML = ''; wd.innerHTML = '';
-  for (const c of PALETTE[k]) {
+  for (const c of paletteFor(k)) {
     const b = document.createElement('button'); b.className = 'sw' + (TOOLSTYLE[k].color === c ? ' active' : ''); b.style.background = c;
-    b.onclick = () => { TOOLSTYLE[k].color = c; persistStyle(); renderStyle(); applyStyleToSel(); }; sw.appendChild(b);
+    b.onclick = () => { setToolColor(k, c); renderStyle(); applyStyleToSel(); }; sw.appendChild(b);
   }
+  sw.appendChild(plusSwatch(TOOLSTYLE[k].color, (c) => { setToolColor(k, c); renderStyle(); applyStyleToSel(); }));
   wd.classList.toggle('hidden', !WIDTHS[k]);
   if (k === 'text') { wd.appendChild(fontSizeControl(() => curFontSize(), (v) => setFontSize(v))); return; }
   if (k === 'ul') { wd.classList.remove('hidden'); wd.appendChild(ulCtl(() => TOOLSTYLE.ul.width, (v) => setStyleVal('ul', 'width', v))); return; }
@@ -1335,15 +1359,16 @@ function showSel() {
     const bar = document.createElement('div'); bar.className = 'seltools';
     if (y0 * k < 44) bar.classList.add('below');
     const btn = (cls, title, html, fn) => { const b = document.createElement('button'); b.className = cls; b.title = title; b.innerHTML = html; b.onpointerdown = (e) => { e.stopPropagation(); e.preventDefault(); fn(); }; bar.appendChild(b); return b; };
-    const pal = a.type === 'hl' || a.type === 'hlr' ? PALETTE.hl : (a.type === 'ink' || a.type === 'ul' || a.type === 'text' || a.type === 'shape') ? PALETTE.pen : null;
-    if (pal) for (const c of pal) {
-      const b = btn('sw' + (a.color === c ? ' active' : ''), 'Color', '', () => { if (a.color === c) return; pushUndo(); a.color = c; drawPage(P); markDirty(); showSel(); });
-      b.style.background = c;
+    const pal = a.type === 'hl' || a.type === 'hlr' || a.type === 'ul' ? paletteFor('hl') : (a.type === 'ink' || a.type === 'text' || a.type === 'shape') ? paletteFor('pen') : null;
+    const recolor = (c) => { if (a.color === c) return; pushUndo(); a.color = c; if (a.type === 'hlr' || a.type === 'ul' || a.type === 'hl') setToolColor(a.type === 'ul' ? 'ul' : 'hl', c); drawPage(P); markDirty(); showSel(); };
+    if (pal) {
+      for (const c of pal) { const b = btn('sw' + (a.color === c ? ' active' : ''), 'Color', '', () => recolor(c)); b.style.background = c; }
+      bar.appendChild(plusSwatch(a.color, recolor));
     }
     if (a.type === 'hlr' || a.type === 'ul') {
       btn('tb', a.type === 'hlr' ? 'Change to underline' : 'Change to highlight', a.type === 'hlr' ? '<u>U</u>' : '<span class="hlchip">H</span>', () => {
         pushUndo();
-        if (a.type === 'hlr') { a.type = 'ul'; a.color = TOOLSTYLE.ul.color; delete a.opacity; delete a.hf; a.lw = TOOLSTYLE.ul.width; } else { a.type = 'hlr'; a.color = TOOLSTYLE.hl.color; a.opacity = 0.55; delete a.lw; if (TOOLSTYLE.hl.hf !== 1) a.hf = TOOLSTYLE.hl.hf; }
+        if (a.type === 'hlr') { a.type = 'ul'; delete a.opacity; delete a.hf; a.lw = TOOLSTYLE.ul.width; } else { a.type = 'hlr'; a.opacity = 0.55; delete a.lw; if (TOOLSTYLE.hl.hf !== 1) a.hf = TOOLSTYLE.hl.hf; }
         drawPage(P); markDirty(); showSel();
       });
     }

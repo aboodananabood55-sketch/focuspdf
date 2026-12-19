@@ -370,10 +370,20 @@ svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 
 .web-src{position:absolute;left:6px;bottom:6px;font-size:10.5px;padding:1px 6px;border-radius:5px;background:rgba(20,22,26,.72);color:#fff;pointer-events:none}
 
-/* the note popup is always light yellow, so its text is always dark (also in Dark mode) */
-.note-pop,.note-pop textarea{color:#1f2328 !important;caret-color:#1f2328}
+/* note popup follows the theme: light yellow + dark text in Light, dark card + white text in Dark */
+.note-pop,.note-pop textarea{color:#1f2328;caret-color:#1f2328}
 .note-pop textarea::placeholder{color:#8a7d4f}
 .note-pop textarea::selection{background:#f3d35c;color:#1f2328}
 .note-pop .note-sz,.note-pop .note-sz *{color:#3b3420}
+[data-theme=dark] .note-pop{background:#26282d;border-color:#4a4d55;box-shadow:0 10px 30px rgba(0,0,0,.5)}
+[data-theme=dark] .note-pop,[data-theme=dark] .note-pop textarea{color:#eceef1;caret-color:#eceef1}
+[data-theme=dark] .note-pop textarea::placeholder{color:#8b9099}
+[data-theme=dark] .note-pop textarea::selection{background:#5b6b8c;color:#fff}
+[data-theme=dark] .note-pop .note-sz,[data-theme=dark] .note-pop .note-sz *{color:#c9cdd3}
 
 .seltools{flex-wrap:wrap;z-index:6}
+
+.sw-plus{display:inline-flex;align-items:center;justify-content:center;font-size:15px;line-height:1;font-weight:600;color:#5b616b;background:conic-gradient(#ff5252,#ffd23f,#4cc764,#3f9bff,#b46cff,#ff5252) !important;position:relative}
+.sw-plus::after{content:'+';position:absolute;inset:3px;border-radius:50%;background:#fff;display:flex;align-items:center;justify-content:center;color:#3b3f46}
+[data-theme=dark] .sw-plus::after{background:var(--card);color:#d3d7dd}
+.sw-plus{font-size:0}
