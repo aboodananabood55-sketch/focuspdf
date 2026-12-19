@@ -1,6 +1,6 @@
 import * as pdfjsLib from 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.min.mjs';
-import { CONFIG } from './config.js?v=10';
-import { hasMarker, openDoc, buildBytes, saveOpts, shapeGeom } from './pdfio.js?v=10';
+import { CONFIG } from './config.js?v=11';
+import { hasMarker, openDoc, buildBytes, saveOpts, shapeGeom } from './pdfio.js?v=11';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.worker.min.mjs';
 const DEMO = location.hash.startsWith('#demo');
@@ -920,7 +920,10 @@ function redrawAll() { for (const P of S.pages) if (P.rendered) { drawPage(P); r
 function redraw(pi) { const P = S.pages[pi]; if (P) { drawPage(P); renderNotes(P); } }
 
 /* ---------- notes (DOM) ---------- */
-const NOTE = 22;
+const NOTE = 22;          // size of notes made before per-note sizes existed
+const NOTE_DEF = 11;      // new notes: about the height of a line of text
+const NOTE_MIN = 6, NOTE_MAX = 48;
+function noteSize(a) { return a.s || NOTE; }
 function renderNotes(P) {
   P.notes.innerHTML = '';
   if (!P.rendered && !P.visible) return;
@@ -928,14 +931,15 @@ function renderNotes(P) {
   for (const a of D.annots[P.i] || []) {
     if (a.type !== 'note') continue;
     const d = document.createElement('div'); d.className = 'note'; d.dataset.id = a.id;
-    const sz = Math.max(16, NOTE * sc);
-    Object.assign(d.style, { left: a.x * sc + 'px', top: a.y * sc + 'px', width: sz + 'px', height: sz + 'px' });
+    const sz = Math.max(5, noteSize(a) * sc);   // scales with zoom, like the text
+    Object.assign(d.style, { left: a.x * sc + 'px', top: a.y * sc + 'px', width: sz + 'px', height: sz + 'px', fontSize: sz + 'px' });
     d.title = a.text || '';
     d.addEventListener('pointerdown', (e) => noteDown(e, P, a));
     P.notes.appendChild(d);
   }
 }
 function noteDown(e, P, a) {
+  if (e.button !== 0) return;
   if (S.tool === 'eraser') { e.stopPropagation(); pushUndo(); removeAnnot(P.i, a); return; }
   e.stopPropagation(); e.preventDefault();
   const sx = e.clientX, sy = e.clientY, ox = a.x, oy = a.y; let moved = false; let pushed = false;
@@ -954,17 +958,31 @@ function openNote(P, a) {
   noteCur = { P, a, before: JSON.stringify(S.annots), orig: a.text || '' };
   const pop = $('#note-pop'); pop.classList.remove('hidden');
   const r = P.el.getBoundingClientRect();
-  let x = r.left + (a.x + NOTE) * S.scale + 8, y = r.top + a.y * S.scale;
+  let x = r.left + (a.x + noteSize(a)) * S.scale + 8, y = r.top + a.y * S.scale;
   x = Math.min(x, innerWidth - 300); y = Math.min(Math.max(60, y), innerHeight - 220);
   Object.assign(pop.style, { left: x + 'px', top: y + 'px' });
   const ta = $('#note-text'); ta.value = a.text || ''; ta.readOnly = S.readOnly; setTimeout(() => ta.focus({ preventScroll: true }), 0);
+  $('#note-size').textContent = Math.round(noteSize(a));
 }
+function setNoteSize(P, a, v) {
+  a.s = Math.max(NOTE_MIN, Math.min(NOTE_MAX, Math.round(v)));
+  renderNotes(P); if (S.sel && S.sel.a === a) showSel();
+  const el = document.getElementById('note-size'); if (el) el.textContent = a.s;
+}
+function noteStep(v, dir) { return v + dir * (v < 12 ? 1 : v < 24 ? 2 : 4); }
+$('#note-smaller').addEventListener('pointerdown', (e) => e.preventDefault());
+$('#note-bigger').addEventListener('pointerdown', (e) => e.preventDefault());
+$('#note-smaller').onclick = () => { if (noteCur && !S.readOnly) setNoteSize(noteCur.P, noteCur.a, noteStep(noteSize(noteCur.a), -1)); };
+$('#note-bigger').onclick = () => { if (noteCur && !S.readOnly) setNoteSize(noteCur.P, noteCur.a, noteStep(noteSize(noteCur.a), 1)); };
 function closeNote() {
   if (!noteCur) { $('#note-pop').classList.add('hidden'); return; }
   const { P, a, before, orig } = noteCur; noteCur = null;
   $('#note-pop').classList.add('hidden');
+  if (document.activeElement === $('#note-text')) $('#note-text').blur();
   const v = $('#note-text').value;
-  if (v !== orig && !S.readOnly) { S.undo.push(before); S.redo = []; a.text = v; updateUndo(); markDirty(); renderNotes(P); }
+  if (S.readOnly) return;
+  if (v !== orig) a.text = v;
+  if (JSON.stringify(S.annots) !== before) { S.undo.push(before); S.redo = []; updateUndo(); markDirty(); renderNotes(P); }
 }
 $('#note-ok').onclick = closeNote;
 $('#note-del').onclick = () => { if (!noteCur || S.readOnly) return; const { P, a } = noteCur; noteCur = null; $('#note-pop').classList.add('hidden'); pushUndo(); removeAnnot(P.i, a); };
@@ -1057,7 +1075,7 @@ function bbox(a) {
     const p = a.width / 2; return [x0 - p, y0 - p, x1 + p, y1 + p];
   }
   if (a.type === 'hlr' || a.type === 'ul') { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const r of a.rects) { x0 = Math.min(x0, r[0]); y0 = Math.min(y0, r[1]); x1 = Math.max(x1, r[2]); y1 = Math.max(y1, r[3]); } return [x0, y0, x1, y1]; }
-  if (a.type === 'note') return [a.x, a.y, a.x + NOTE, a.y + NOTE];
+  if (a.type === 'note') return [a.x, a.y, a.x + noteSize(a), a.y + noteSize(a)];
   if (a.type === 'shape') {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const poly of shapeGeom(a)) for (const [x, y] of poly) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
@@ -1220,7 +1238,7 @@ function createTextAt(P, x, y) {
   pushUndo(); S.annots[P.i].push(na); editText(P, na, true);
 }
 function createNoteAt(P, x, y) {
-  const a = { id: rid(), type: 'note', x: round(x - NOTE / 2), y: round(y - NOTE / 2), text: '' };
+  const a = { id: rid(), type: 'note', x: round(x - NOTE_DEF / 2), y: round(y - NOTE_DEF / 2), s: NOTE_DEF, text: '' };
   pushUndo(); addAnnot(P.i, a);
   setTimeout(() => openNote(P, a), 0);
 }
@@ -1281,7 +1299,22 @@ async function pasteFromClipboard(P, x, y) {
   } catch (e) { toast('Press Ctrl+V to paste here'); }
 }
 pagesEl.addEventListener('contextmenu', (e) => {
-  if (e.shiftKey) return;                      // Shift + right-click = the browser's own menu
+  if (e.shiftKey) return;
+  const nEl = e.target.closest && e.target.closest('.note');
+  if (nEl) {
+    e.preventDefault();
+    const P = pageFromEvent(e); if (!P) return;
+    const a = (S.annots[P.i] || []).find((x) => x.id === nEl.dataset.id); if (!a) return;
+    const it = [{ icon: ICON.note, label: 'Open note', run: () => openNote(P, a) }];
+    if (!S.readOnly) {
+      it.push({ icon: '<b style="font-size:15px">+</b>', label: 'Bigger icon', run: () => { pushUndo(); setNoteSize(P, a, noteStep(noteSize(a), 1)); markDirty(); } });
+      it.push({ icon: '<b style="font-size:15px">−</b>', label: 'Smaller icon', run: () => { pushUndo(); setNoteSize(P, a, noteStep(noteSize(a), -1)); markDirty(); } });
+      it.push('-');
+      it.push({ icon: ICON.trash, label: 'Delete note', danger: true, run: () => { pushUndo(); removeAnnot(P.i, a); } });
+    }
+    showCtx(e.clientX, e.clientY, it);
+    return;
+  }                      // Shift + right-click = the browser's own menu
   const P = pageFromEvent(e);
   if (!P) return;
   e.preventDefault();
@@ -1447,7 +1480,7 @@ async function renderRegion(P, r) {
   try {
     ctx.setTransform(k, 0, 0, k, -r[0] * k, -r[1] * k);
     for (const a of D.annots[P.i] || []) {
-      if (a.type === 'note') { ctx.save(); ctx.fillStyle = '#ffd133'; ctx.strokeStyle = '#b08a00'; ctx.fillRect(a.x, a.y, NOTE, NOTE); ctx.strokeRect(a.x, a.y, NOTE, NOTE); ctx.restore(); continue; }
+      if (a.type === 'note') { ctx.save(); ctx.fillStyle = '#ffd133'; ctx.strokeStyle = '#b08a00'; ctx.fillRect(a.x, a.y, noteSize(a), noteSize(a)); ctx.strokeRect(a.x, a.y, noteSize(a), noteSize(a)); ctx.restore(); continue; }
       ctx.save(); if (a.type === 'hl' || a.type === 'hlr') ctx.globalCompositeOperation = 'multiply';
       drawAnnot(ctx, a, D); ctx.restore();
     }
@@ -1538,7 +1571,7 @@ $('#selmenu').addEventListener('click', (e) => {
     getSelection().removeAllRanges(); hideSelMenu();
     if (!P) return;
     const bb = P.el.getBoundingClientRect();
-    const a = { id: rid(), type: 'note', x: round(Math.min(P.w - NOTE, (r.right - bb.left) / S.scale + 2)), y: round((r.top - bb.top) / S.scale - NOTE / 2 + r.height / S.scale / 2), text: '' };
+    const a = { id: rid(), type: 'note', x: round(Math.min(P.w - NOTE_DEF, (r.right - bb.left) / S.scale + 2)), s: NOTE_DEF, y: round((r.top - bb.top) / S.scale - NOTE_DEF / 2 + r.height / S.scale / 2), text: '' };
     pushUndo(); addAnnot(P.i, a); setTimeout(() => openNote(P, a), 0);
   }
 });

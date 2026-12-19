@@ -261,7 +261,7 @@ function makeAnnot(ctx, a, T, images, created) {
       dict.DA = L().PDFString.of('/Helv 12 Tf 0 g');
     } else dict.Name = 'FocusImage';
   } else if (a.type === 'note') {
-    const S = 22;
+    const S = a.s || 22;
     const c = [P(a.x, a.y), P(a.x + S, a.y), P(a.x, a.y + S), P(a.x + S, a.y + S)];
     bbox = bboxOf(c);
     const [x0, y0, x1, y1] = bbox;
