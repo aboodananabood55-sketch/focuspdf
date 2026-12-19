@@ -1,6 +1,6 @@
 import * as pdfjsLib from 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.min.mjs';
-import { CONFIG } from './config.js?v=14';
-import { hasMarker, openDoc, buildBytes, saveOpts, shapeGeom, hlBand, ulLine } from './pdfio.js?v=14';
+import { CONFIG } from './config.js?v=15';
+import { hasMarker, openDoc, buildBytes, saveOpts, shapeGeom, hlBand, ulLine } from './pdfio.js?v=15';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.worker.min.mjs';
 const DEMO = location.hash.startsWith('#demo');
@@ -244,8 +244,42 @@ function itemEl(f) {
 let NIGHT = false;
 const PREF = { theme: localStorage.getItem('fp_theme') || 'system', warm: +(localStorage.getItem('fp_warm') || 0) };
 const darkMQ = window.matchMedia('(prefers-color-scheme: dark)');
+// Sunrise/sunset (NOAA "sunrise equation", accurate to ~1 min). Location defaults to Amman.
+const SUNLOC = (() => { try { const j = JSON.parse(localStorage.getItem('fp_sunloc') || 'null'); if (j && isFinite(j.lat)) return j; } catch {} return { lat: 31.95, lng: 35.93, name: 'Amman' }; })();
+function sunTimes(day, lat, lng) {
+  const rad = Math.PI / 180, J2000 = 2451545;
+  const toJ = (d) => d.valueOf() / 86400000 - 0.5 + 2440588, fromJ = (j) => new Date((j + 0.5 - 2440588) * 86400000);
+  const noonLocal = new Date(day.getFullYear(), day.getMonth(), day.getDate(), 12);
+  const n = Math.round(toJ(noonLocal) - J2000 - 0.0009 + lng / 360);
+  const Js = J2000 + 0.0009 - lng / 360 + n;
+  const M = (357.5291 + 0.98560028 * (Js - J2000)) % 360;
+  const C = 1.9148 * Math.sin(M * rad) + 0.02 * Math.sin(2 * M * rad) + 0.0003 * Math.sin(3 * M * rad);
+  const L = (M + C + 180 + 102.9372) % 360;
+  const Jt = Js + 0.0053 * Math.sin(M * rad) - 0.0069 * Math.sin(2 * L * rad);
+  const dec = Math.asin(Math.sin(L * rad) * Math.sin(23.44 * rad));
+  const cosH = (Math.sin(-0.833 * rad) - Math.sin(lat * rad) * Math.sin(dec)) / (Math.cos(lat * rad) * Math.cos(dec));
+  if (cosH > 1) return { rise: null, set: null, polar: 'night' };
+  if (cosH < -1) return { rise: null, set: null, polar: 'day' };
+  const H = Math.acos(cosH) / rad / 360;
+  return { rise: fromJ(Jt - H), set: fromJ(Jt + H) };
+}
+function sunIsUp(now = new Date()) {
+  const t = sunTimes(now, SUNLOC.lat, SUNLOC.lng);
+  if (t.polar) return t.polar === 'day';
+  return now >= t.rise && now < t.set;
+}
+function hm(d) { return d ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'; }
+function updateSunNote() {
+  const el = $('#sun-note'); if (!el) return;
+  const t = sunTimes(new Date(), SUNLOC.lat, SUNLOC.lng);
+  el.textContent = 'Today in ' + SUNLOC.name + ': Light from sunrise ' + hm(t.rise) + ', Dark from sunset ' + hm(t.set) + '.';
+  el.classList.toggle('hidden', PREF.theme !== 'sun');
+}
+setInterval(() => { if (PREF.theme === 'sun') applyTheme(); }, 60000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && PREF.theme === 'sun') applyTheme(); });
 function applyTheme() {
-  const night = PREF.theme === 'dark' || (PREF.theme === 'system' && darkMQ.matches);
+  const night = PREF.theme === 'dark' || (PREF.theme === 'system' && darkMQ.matches) || (PREF.theme === 'sun' && !sunIsUp());
+  updateSunNote();
   document.documentElement.dataset.theme = night ? 'dark' : 'light';
   $('#warm').style.opacity = [0, 0.16, 0.28, 0.4][PREF.warm] || 0;
   document.querySelectorAll('#settings [data-theme]').forEach((b) => b.classList.toggle('on', b.dataset.theme === PREF.theme));
