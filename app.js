@@ -1,6 +1,6 @@
 import * as pdfjsLib from 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.min.mjs';
-import { CONFIG } from './config.js?v=18';
-import { hasMarker, openDoc, buildBytes, saveOpts, shapeGeom, hlBand, ulLine } from './pdfio.js?v=18';
+import { CONFIG } from './config.js?v=19';
+import { hasMarker, openDoc, buildBytes, saveOpts, shapeGeom, hlBand, ulLine } from './pdfio.js?v=19';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.worker.min.mjs';
 const DEMO = location.hash.startsWith('#demo');
@@ -2451,37 +2451,44 @@ function aiDefine(text) {
     try { run.withSuccessHandler((r) => { clearTimeout(t); res(typeof r === 'string' ? r.trim() : ''); }).withFailureHandler(() => { clearTimeout(t); res(''); }).aiDefine(String(text).slice(0, 1500)); } catch { clearTimeout(t); res(''); }
   });
 }
-async function getDefinitions(text, g) {
-  const out = [];
-  const word = text.trim();
-  const single = /^[A-Za-z][A-Za-z'\-]*$/.test(word);
-  if (single) {
+// Definition sources, shown together in this order: Dictionary → Wikipedia → Gemini AI (each only if it has something).
+async function dictDefs(text, g) {
+  const out = [], word = text.trim();
+  if (/^[A-Za-z][A-Za-z'\-]*$/.test(word)) {
     try {
       const j = await fetchJSON('https://api.dictionaryapi.dev/api/v2/entries/en/' + encodeURIComponent(word.toLowerCase()));
-      for (const e of j) for (const m of e.meanings || []) for (const d of (m.definitions || []).slice(0, 2)) {
-        out.push({ pos: m.partOfSpeech, def: d.definition, ex: d.example, src: 'Dictionary' });
-      }
+      for (const e of j) for (const m of e.meanings || []) for (const d of (m.definitions || []).slice(0, 2)) out.push({ pos: m.partOfSpeech, def: d.definition, ex: d.example, src: 'Dictionary' });
     } catch {}
   }
-  if (!out.length && g && g.definitions) {
-    for (const d of g.definitions) for (const en of (d.entry || []).slice(0, 2)) out.push({ pos: d.pos, def: en.gloss, ex: en.example, src: 'Google' });
-  }
-  const nw = word.split(/\s+/).length;
-  if (!out.length && /^[A-Za-z][A-Za-z0-9'\-, ]{1,80}$/.test(word) && nw <= 6) {
-    // find the real article title (titles are case-sensitive after the first letter, e.g. "Postpartum blues")
-    try {
-      const sj = await fetchJSON('https://en.wikipedia.org/w/api.php?action=query&list=search&format=json&origin=*&srlimit=3&srsearch=' + encodeURIComponent(word));
-      const words = word.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2);
-      const hit = ((sj.query && sj.query.search) || []).find((r) => { const t = (r.title + ' ' + r.snippet).toLowerCase(); return words.filter((w) => t.includes(w)).length >= Math.ceil(words.length * 0.6); });
-      if (hit) {
-        const j = await fetchJSON('https://en.wikipedia.org/api/rest_v1/page/summary/' + encodeURIComponent(hit.title.replace(/ /g, '_')));
-        if (j.extract && j.type !== 'disambiguation') out.push({ pos: '', def: j.extract.split(/(?<=\.)\s/).slice(0, 2).join(' '), src: 'Wikipedia', url: j.content_urls && j.content_urls.desktop && j.content_urls.desktop.page });
-      }
-    } catch {}
-  }
-  if (!out.length) { const ai = await aiDefine(word); if (ai) out.push({ pos: '', def: ai, src: 'Gemini AI' }); }
-  return out.slice(0, 6);
+  if (!out.length && g && g.definitions) for (const d of g.definitions) for (const en of (d.entry || []).slice(0, 2)) out.push({ pos: d.pos, def: en.gloss, ex: en.example, src: 'Dictionary (Google)' });
+  return out.slice(0, 4);
 }
+async function wikiDefs(text) {
+  const word = text.trim().replace(/\s+/g, ' ');
+  if (!/^[A-Za-z][A-Za-z0-9'\-, ()&]{1,80}$/.test(word) || word.split(' ').length > 6) return [];
+  const sum = async (title) => {
+    try {
+      const j = await fetchJSON('https://en.wikipedia.org/api/rest_v1/page/summary/' + encodeURIComponent(title.replace(/ /g, '_')));
+      if (j.extract && j.type !== 'disambiguation') return [{ pos: '', def: j.extract.split(/(?<=\.)\s/).slice(0, 2).join(' '), src: 'Wikipedia', url: j.content_urls && j.content_urls.desktop && j.content_urls.desktop.page }];
+    } catch {}
+    return null;
+  };
+  // 1) the exact title, then "Sentence case" (Wikipedia titles are case-sensitive after the first letter)
+  for (const t of [...new Set([word, word.charAt(0).toUpperCase() + word.slice(1).toLowerCase()])]) { const r = await sum(t); if (r) return r; }
+  // 2) search, but accept only a title that really matches the words (no unrelated articles)
+  try {
+    const sj = await fetchJSON('https://en.wikipedia.org/w/api.php?action=query&list=search&format=json&origin=*&srlimit=5&srsearch=' + encodeURIComponent(word));
+    const qw = word.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2);
+    const hit = ((sj.query && sj.query.search) || []).find((r) => {
+      const tw = r.title.toLowerCase().replace(/\(.*?\)/g, '').split(/[^a-z0-9]+/).filter((w) => w.length > 2);
+      const inTitle = qw.filter((w) => tw.some((x) => x.startsWith(w.slice(0, 5)))).length;
+      return qw.length && inTitle / qw.length >= 0.75 && tw.length <= qw.length + 2;
+    });
+    if (hit) { const r = await sum(hit.title); if (r) return r; }
+  } catch {}
+  return [];
+}
+async function aiDefs(text) { const ai = await aiDefine(text); return ai ? [{ pos: '', def: ai, src: 'Gemini AI' }] : []; }
 function langSelect(cur, withAuto, onChange) {
   const s = document.createElement('select'); s.className = 'tr-lang';
   for (const [c, n] of (withAuto ? [['auto', 'Detect language']] : []).concat(LANGS)) { const o = document.createElement('option'); o.value = c; o.textContent = n; if (c === cur) o.selected = true; s.appendChild(o); }
@@ -2556,20 +2563,27 @@ async function openTranslate(an) {
     // definitions (English)
     if (sl === 'en' || (sl === 'auto' && g && g.src === 'en') || (g && g.src === 'en') || /^[A-Za-z]/.test(an.text) && !isArabic(an.text)) {
       const dh = document.createElement('div'); dh.className = 'tr-sec'; dh.textContent = 'Definition'; body.appendChild(dh);
-      const dbox = document.createElement('div'); dbox.className = 'tr-defs'; dbox.innerHTML = '<div class="tr-load">Looking up…</div>'; body.appendChild(dbox); place();
-      const defs = await getDefinitions(an.text, g);
+      const dbox = document.createElement('div'); dbox.className = 'tr-defs'; body.appendChild(dbox);
+      const wait = document.createElement('div'); wait.className = 'tr-load'; wait.textContent = 'Looking up…'; dbox.appendChild(wait); place();
+      const slots = [dictDefs(an.text, g), wikiDefs(an.text), aiDefs(an.text)].map((pr) => { const sl = document.createElement('div'); dbox.insertBefore(sl, wait); return { sl, pr }; });
+      let found = 0, left = slots.length;
+      await Promise.all(slots.map(async ({ sl, pr }) => {
+        let defs = []; try { defs = await pr; } catch {}
+        if (!document.body.contains(pop)) return;
+        for (const d of defs) {
+          found++;
+          const row = document.createElement('div'); row.className = 'tr-def';
+          const txt = document.createElement('div'); txt.className = 'tr-deftext';
+          txt.innerHTML = (d.pos ? `<span class="tr-pos">${esc(d.pos)}</span> ` : '') + esc(d.def) + (d.ex ? `<div class="tr-ex">“${esc(d.ex)}”</div>` : '') + `<div class="tr-srcname">${esc(d.src)}${d.url ? ` · <a href="${esc(d.url)}" target="_blank" rel="noopener">read more</a>` : ''}</div>`;
+          const acts = document.createElement('div'); acts.className = 'tr-acts';
+          acts.appendChild(iconBtn(ICON.copy, 'Copy definition', () => copyText(d.def)));
+          acts.appendChild(iconBtn(ICON.note, 'Add definition as a note', () => addNoteText(an, an.text + ': ' + d.def)));
+          row.append(txt, acts); sl.appendChild(row);
+        }
+        if (--left === 0) { if (found) wait.remove(); else wait.textContent = 'No definition found.'; }
+        place();
+      }));
       if (!document.body.contains(pop)) return;
-      dbox.innerHTML = '';
-      if (!defs.length) dbox.innerHTML = '<div class="tr-load">No definition found.</div>';
-      for (const d of defs) {
-        const row = document.createElement('div'); row.className = 'tr-def';
-        const txt = document.createElement('div'); txt.className = 'tr-deftext';
-        txt.innerHTML = (d.pos ? `<span class="tr-pos">${esc(d.pos)}</span> ` : '') + esc(d.def) + (d.ex ? `<div class="tr-ex">“${esc(d.ex)}”</div>` : '') + `<div class="tr-srcname">${esc(d.src)}${d.url ? ` · <a href="${esc(d.url)}" target="_blank" rel="noopener">read more</a>` : ''}</div>`;
-        const acts = document.createElement('div'); acts.className = 'tr-acts';
-        acts.appendChild(iconBtn(ICON.copy, 'Copy definition', () => copyText(d.def)));
-        acts.appendChild(iconBtn(ICON.note, 'Add definition as a note', () => addNoteText(an, an.text + ': ' + d.def)));
-        row.append(txt, acts); dbox.appendChild(row);
-      }
       place();
     }
     const foot = document.createElement('div'); foot.className = 'tr-foot';
