@@ -1,6 +1,6 @@
 import * as pdfjsLib from 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.min.mjs';
-import { CONFIG } from './config.js?v=24';
-import { hasMarker, openDoc, buildBytes, saveOpts, shapeGeom, hlBand, ulLine } from './pdfio.js?v=24';
+import { CONFIG } from './config.js?v=25';
+import { hasMarker, openDoc, buildBytes, saveOpts, shapeGeom, hlBand, ulLine } from './pdfio.js?v=25';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.worker.min.mjs';
 const DEMO = location.hash.startsWith('#demo');
@@ -1457,6 +1457,19 @@ pagesEl.addEventListener('pointerdown', (e) => {
   if (t === 'pointer') {
     const a = hitTest(P.i, x, y, tol);
     if (!a) { clearSel(); return; }
+    // Text highlights/underlines belong to the text: dragging over them selects the text (to copy/search),
+    // a plain click (no drag) opens their colour/size bar. They are never moved by dragging.
+    if (a.type === 'hlr' || a.type === 'ul') {
+      clearSel();
+      const sx = e.clientX, sy = e.clientY;
+      const up = (ev) => {
+        removeEventListener('pointerup', up, true);
+        const sel = getSelection();
+        if (Math.hypot(ev.clientX - sx, ev.clientY - sy) < 5 && (!sel || sel.isCollapsed || !sel.toString().trim())) { if (sel) sel.removeAllRanges(); hideSelMenu(); select(P.i, a); }
+      };
+      addEventListener('pointerup', up, true);
+      return;
+    }
     e.preventDefault();
     select(P.i, a);
     if (!S.readOnly) dragMove(e, P, a, x, y);
