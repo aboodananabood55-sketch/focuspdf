@@ -1,6 +1,6 @@
 import * as pdfjsLib from 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.min.mjs';
-import { CONFIG } from './config.js?v=8';
-import { hasMarker, openDoc, buildBytes, saveOpts, shapeGeom } from './pdfio.js?v=8';
+import { CONFIG } from './config.js?v=9';
+import { hasMarker, openDoc, buildBytes, saveOpts, shapeGeom } from './pdfio.js?v=9';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.worker.min.mjs';
 const DEMO = location.hash.startsWith('#demo');
@@ -35,7 +35,33 @@ try { const t = JSON.parse(localStorage.getItem('fp_tok') || 'null'); if (t && t
 function gisReady() {
   return new Promise((res) => { const chk = () => (window.google && google.accounts && google.accounts.oauth2) ? res() : setTimeout(chk, 50); chk(); });
 }
+// When FocusPDF is opened through its Google Apps Script link, the token comes from the user's own
+// script (always signed in, no consent screens, refreshed silently in the background).
+const HOSTED = window.FOCUSPDF_HOST === 'appsscript';
+function hostRun() { return (window.google && window.google.script && window.google.script.run) || null; }
+function hostToken() {
+  return new Promise((res, rej) => {
+    const run = hostRun(); if (!run) return rej(new Error('host not ready'));
+    run.withSuccessHandler(res).withFailureHandler((e) => rej(new Error((e && e.message) || 'host'))).getToken();
+  });
+}
 async function requestToken(prompt) {
+  if (HOSTED) {
+    if (auth.pending) return auth.pending;
+    auth.pending = (async () => {
+      let lastErr;
+      for (let i = 0; i < 40 && !hostRun(); i++) await new Promise((r) => setTimeout(r, 100));
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const t = await hostToken();
+          auth.token = t; auth.exp = Date.now() + 50 * 60000;
+          return t;
+        } catch (e) { lastErr = e; await new Promise((r) => setTimeout(r, 1500)); }
+      }
+      throw lastErr;
+    })().finally(() => { auth.pending = null; });
+    return auth.pending;
+  }
   await gisReady();
   if (!auth.client) {
     // drive.install lets FocusPDF show up in Google Drive's right-click "Open with" menu.
@@ -60,17 +86,30 @@ async function requestToken(prompt) {
 }
 function tokenValid() { return auth.token && Date.now() < auth.exp; }
 class AuthError extends Error {}
-async function getToken() { if (tokenValid()) return auth.token; throw new AuthError('expired'); }
+async function getToken() {
+  if (tokenValid()) return auth.token;
+  if (HOSTED) { try { return await requestToken(); } catch { throw new AuthError('expired'); } }
+  throw new AuthError('expired');
+}
+if (HOSTED) {
+  // keep a fresh token at all times — no clicks, no popups
+  setInterval(() => { if (auth.exp - Date.now() < 12 * 60000 && !auth.pending) requestToken().then(() => { for (const d of DOCS) if (d.saveState === 'auth') scheduleSave(0, d); }).catch(() => {}); }, 60000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && auth.exp - Date.now() < 12 * 60000) requestToken().catch(() => {}); });
+}
 // Refresh in a user gesture shortly before expiry, so popups are not blocked.
 document.addEventListener('pointerdown', () => {
-  if (DEMO || !auth.token) return;
+  if (DEMO || HOSTED || !auth.token) return;
   if (auth.exp - Date.now() < 8 * 60000 && !auth.pending) requestToken('').then(() => { for (const d of DOCS) if (d.saveState === 'auth') scheduleSave(0, d); }).catch(() => {});
 }, true);
 
 async function gfetch(url, opts = {}) {
   const t = await getToken();
   const r = await fetch(url, { ...opts, headers: { ...(opts.headers || {}), Authorization: 'Bearer ' + t } });
-  if (r.status === 401) { auth.token = null; localStorage.removeItem('fp_tok'); throw new AuthError('401'); }
+  if (r.status === 401) {
+    auth.token = null; localStorage.removeItem('fp_tok');
+    if (HOSTED && !opts._retried) return gfetch(url, { ...opts, _retried: true });
+    throw new AuthError('401');
+  }
   if (!r.ok) { let m = r.status + ''; try { m = (await r.json()).error.message; } catch {} throw new Error(m); }
   return r;
 }
@@ -91,6 +130,7 @@ async function route() {
   let h = location.hash;
   if (DEMO) { if (!route.demo) { route.demo = true; return openDemo(); } }
   else {
+    if (!tokenValid() && HOSTED) { try { await requestToken(); } catch (e) { showLogin(); $('#login-msg').textContent = 'Could not connect to Google Drive (' + e.message + '). Reload the page.'; return; } }
     if (!tokenValid()) { showLogin(); return; }
     if (!localStorage.getItem('fp_email')) loadAbout();
     else $('#acct-email').textContent = localStorage.getItem('fp_email');
@@ -519,6 +559,9 @@ window.addEventListener('beforeunload', (e) => {
   if (DOCS.some((d) => d.dirty || d.saving)) { for (const d of DOCS) if (d.dirty) flushSave(d); e.preventDefault(); e.returnValue = ''; }
 });
 
+let posT;
+document.addEventListener('scroll', (e) => { if (S && S.el && e.target === S.el) { clearTimeout(posT); posT = setTimeout(savePos, 400); } }, { passive: true, capture: true });
+document.addEventListener('visibilitychange', () => { if (document.hidden && S && S.pages && S.pages.length && !$('#viewer').classList.contains('hidden')) savePos(); });
 function savePos() {
   if (!S.fileId || !S.pages.length) return;
   localStorage.setItem('fp_pos_' + S.fileId, JSON.stringify({ page: currentPage(), scale: S.fit ? 0 : S.scale, frac: pageFrac() }));
@@ -2102,6 +2145,7 @@ async function openDemo() {
 window.__reopenSaved = async () => { const b = window.__lastSave; resetDoc(S); S.loading = true; try { await loadBytes(b, ++S.loadToken); } finally { S.loading = false; S.loaded = true; } };
 window.__openFile = openFile; window.__closeTab = (i) => closeTab(DOCS[i]); window.__DOCS = DOCS;
 
+if (HOSTED) { const lo = $('#btn-logout'); if (lo) lo.style.display = 'none'; }
 applyTheme();
 if (!DEMO && (!CONFIG.CLIENT_ID || CONFIG.CLIENT_ID.startsWith('PASTE'))) {
   show('login'); $('#btn-login').disabled = true; $('#login-msg').textContent = 'Client ID is missing in config.js';
