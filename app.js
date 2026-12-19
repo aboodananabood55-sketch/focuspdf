@@ -1,6 +1,6 @@
 import * as pdfjsLib from 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.min.mjs';
-import { CONFIG } from './config.js?v=20';
-import { hasMarker, openDoc, buildBytes, saveOpts, shapeGeom, hlBand, ulLine } from './pdfio.js?v=20';
+import { CONFIG } from './config.js?v=21';
+import { hasMarker, openDoc, buildBytes, saveOpts, shapeGeom, hlBand, ulLine } from './pdfio.js?v=21';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.worker.min.mjs';
 const DEMO = location.hash.startsWith('#demo');
@@ -2881,24 +2881,48 @@ function bigThumb(src) {
   const m = /^(https:\/\/upload\.wikimedia\.org\/.+\/thumb\/.+\/)(\d+)px-([^/]+)$/.exec(src);
   return m ? m[1] + '1000px-' + m[3] : src;
 }
+// Images tab: medical figures (Open-i, U.S. National Library of Medicine) + Wikimedia Commons + Openverse,
+// mixed together. On the Apps Script link the server fetches all three at once (no browser blocking).
+function commonsItems(j) {
+  const pages = Object.values((j && j.query && j.query.pages) || {}).sort((a, b) => a.index - b.index);
+  return pages.map((p) => p.imageinfo && p.imageinfo[0]).filter((ii) => ii && ii.thumburl && /image\/(jpeg|png|gif|webp|svg)/.test(ii.mime))
+    .map((ii) => ({ thumb: ii.thumburl.replace(/\/1000px-/, '/330px-'), full: ii.thumburl, title: decodeURIComponent((ii.descriptionurl || '').split('File:')[1] || '').replace(/_/g, ' '), src: 'Wikimedia', page: ii.descriptionurl }));
+}
+async function imageResults(q) {
+  if (HOSTED) {
+    const r = await new Promise((res) => {
+      const run = hostRun(); if (!run) return res(null);
+      const t = setTimeout(() => res(null), 20000);
+      try { run.withSuccessHandler((x) => { clearTimeout(t); try { res(JSON.parse(x)); } catch { res(null); } }).withFailureHandler(() => { clearTimeout(t); res(null); }).imgSearch(q); } catch { clearTimeout(t); res(null); }
+    });
+    if (r && r.length) return r;
+  }
+  const [c, o] = await Promise.all([
+    fetchJSON('https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrnamespace=6&gsrlimit=30&prop=imageinfo&iiprop=url|mime&iiurlwidth=1000&gsrsearch=' + encodeURIComponent(q + ' filetype:bitmap|drawing')).then(commonsItems).catch(() => []),
+    fetchJSON('https://api.openverse.org/v1/images/?page_size=20&q=' + encodeURIComponent(q)).then((j) => (j.results || []).map((x) => ({ thumb: x.thumbnail || x.url, full: x.url, title: x.title || '', src: 'Openverse · ' + (x.source || ''), page: x.foreign_landing_url }))).catch(() => [])
+  ]);
+  const out = []; for (let i = 0; i < Math.max(c.length, o.length); i++) { if (c[i]) out.push(c[i]); if (o[i]) out.push(o[i]); }
+  return out;
+}
 async function webImages(q, body, my) {
-  const u = 'https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrnamespace=6&gsrlimit=40&prop=imageinfo&iiprop=url|mime|size&iiurlwidth=1000&gsrsearch=' + encodeURIComponent(q + ' filetype:bitmap|drawing');
-  const j = await fetchJSON(u);
+  const items = await imageResults(q);
   if (my !== WEB.seq) return;
-  const pages = Object.values((j.query && j.query.pages) || {}).sort((a, b) => a.index - b.index);
-  const items = pages.map((p) => p.imageinfo && p.imageinfo[0]).filter((ii) => ii && ii.thumburl && /image\/(jpeg|png|gif|webp|svg)/.test(ii.mime));
   body.innerHTML = '';
-  if (!items.length) { body.innerHTML = '<div class="web-empty">No pictures found for “' + esc(q) + '”. Try fewer words, or Google Images below.</div>'; return; }
-  const hint = document.createElement('div'); hint.className = 'web-hint'; hint.textContent = 'Drag a picture onto the page, or hover it for Insert / Copy.'; body.appendChild(hint);
+  if (!items.length) { body.innerHTML = '<div class="web-empty">No pictures found for “' + esc(q) + '”. Try fewer words, or Google ↗ above.</div>'; return; }
+  const hint = document.createElement('div'); hint.className = 'web-hint'; hint.textContent = 'Drag a picture onto the page, or hover it for Insert / Copy. Sources: medical figures (Open-i), Wikimedia, Openverse.'; body.appendChild(hint);
   const grid = document.createElement('div'); grid.className = 'web-grid';
-  for (const ii of items) {
-    const im = document.createElement('img'); im.loading = 'lazy'; im.className = 'web-img';
-    im.src = ii.thumburl.replace(/\/1000px-/, '/330px-'); im.dataset.full = ii.thumburl;
-    im.title = decodeURIComponent((ii.descriptionurl || '').split('File:')[1] || '').replace(/_/g, ' ');
+  for (const it of items) {
+    const im = document.createElement('img'); im.loading = 'lazy'; im.className = 'web-img'; im.referrerPolicy = 'no-referrer';
+    im.src = it.thumb; im.dataset.full = it.full; im.title = (it.title ? it.title + ' — ' : '') + it.src;
+    im.onerror = () => { const w = im.closest('.web-iw'); (w || im).remove(); };
     grid.appendChild(im);
   }
   body.appendChild(grid);
-  grid.querySelectorAll('img.web-img').forEach(decorateImg);
+  grid.querySelectorAll('img.web-img').forEach((im) => {
+    decorateImg(im);
+    const w = im.closest('.web-iw'); const it = items.find((x) => x.full === im.dataset.full);
+    if (w && it) { const tag = document.createElement('span'); tag.className = 'web-src'; tag.textContent = it.src.split(' · ')[0]; w.appendChild(tag); }
+  });
 }
 function decorateImg(im) {
   im.draggable = true;
@@ -2911,8 +2935,15 @@ function decorateImg(im) {
   wrap.appendChild(bar);
 }
 async function fetchImageBlob(url) {
-  let r = await fetch(url); if (!r.ok) throw new Error(r.status);
-  let b = await r.blob();
+  let b;
+  try { const r = await fetch(url, { referrerPolicy: 'no-referrer' }); if (!r.ok) throw new Error(r.status); b = await r.blob(); }
+  catch (err) { // site blocks direct download -> let the Apps Script fetch it
+    if (!HOSTED) throw err;
+    const x = await new Promise((res, rej) => { try { hostRun().withSuccessHandler(res).withFailureHandler(rej).imgBytes(url); } catch (e) { rej(e); } });
+    const o = JSON.parse(x); if (!o || !o.b64) throw new Error('no image');
+    const bin = atob(o.b64); const u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    b = new Blob([u8], { type: o.mime || 'image/png' });
+  }
   if (b.type === 'image/svg+xml' || /\.svg$/i.test(url)) { // rasterise SVG
     const im = new Image(); const u = URL.createObjectURL(b); im.src = u; await im.decode();
     const c = document.createElement('canvas'); const k = 1200 / Math.max(im.naturalWidth || 600, im.naturalHeight || 600);
