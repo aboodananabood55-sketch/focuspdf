@@ -1,6 +1,6 @@
 import * as pdfjsLib from 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.min.mjs';
-import { CONFIG } from './config.js?v=15';
-import { hasMarker, openDoc, buildBytes, saveOpts, shapeGeom, hlBand, ulLine } from './pdfio.js?v=15';
+import { CONFIG } from './config.js?v=16';
+import { hasMarker, openDoc, buildBytes, saveOpts, shapeGeom, hlBand, ulLine } from './pdfio.js?v=16';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.worker.min.mjs';
 const DEMO = location.hash.startsWith('#demo');
@@ -704,12 +704,29 @@ async function renderPage(P) {
 const TEXTLAYERS = new Map();
 let prevSelRange = null;
 function resetEnd(end, layer) { layer.append(end); end.style.width = ''; end.style.height = ''; end.classList.remove('active'); }
+let LASTPT = 'mouse';
 document.addEventListener('pointerdown', (e) => {
+  LASTPT = e.pointerType || 'mouse';
+  if (e.pointerType === 'touch') return; // phones/tablets: the browser's own long-press selection handles text
   const layer = e.target.closest && e.target.closest('.textLayer');
   if (layer && !e.shiftKey && e.button === 0) { const sel = getSelection(); if (sel && !sel.isCollapsed) sel.removeAllRanges(); }
   if (layer && TEXTLAYERS.has(layer)) TEXTLAYERS.get(layer).classList.add('active');
 }, true);
 document.addEventListener('pointerup', () => { TEXTLAYERS.forEach(resetEnd); });
+document.addEventListener('pointercancel', () => { TEXTLAYERS.forEach(resetEnd); });
+// Touch: after a long-press selects a word (or the handles are dragged), show FocusPDF's menu under it.
+let touchSelT = 0;
+document.addEventListener('selectionchange', () => {
+  if (LASTPT !== 'touch') return;
+  clearTimeout(touchSelT);
+  touchSelT = setTimeout(() => {
+    if (S.tool !== 'pointer' && S.tool !== 'ul' && S.tool !== 'hl') return;
+    const sel = getSelection();
+    if (!sel || sel.isCollapsed) { hideSelMenu(); return; }
+    if (S.tool === 'ul' && !S.readOnly) { annotateSelection('ul'); return; }
+    showSelMenu();
+  }, 450);
+});
 document.addEventListener('selectionchange', () => {
   const sel = document.getSelection();
   if (!sel || sel.rangeCount === 0) { TEXTLAYERS.forEach(resetEnd); prevSelRange = null; return; }
@@ -1135,7 +1152,7 @@ function applyStyleToSel() {
 const DRAWTOOLS = ['pen', 'hl', 'eraser', 'shape', 'snip'];
 function updateTouch() {
   const drawing = DRAWTOOLS.includes(S.tool);
-  for (const d of DOCS) d.el.style.touchAction = drawing ? 'none' : '';
+  for (const d of DOCS) d.el.style.touchAction = drawing ? 'none' : 'pan-x pan-y';
 }
 
 $('#toolbar').addEventListener('pointerdown', (e) => { if (e.target.closest('.sw, .wd')) e.preventDefault(); });
@@ -1380,6 +1397,7 @@ async function pasteFromClipboard(P, x, y) {
 }
 pagesEl.addEventListener('contextmenu', (e) => {
   if (e.shiftKey) return;
+  if (LASTPT === 'touch' && e.target.closest && e.target.closest('.textLayer span') && S.tool === 'pointer') return;
   const nEl = e.target.closest && e.target.closest('.note');
   if (nEl) {
     e.preventDefault();
@@ -1623,8 +1641,10 @@ function showSelMenu() {
   const last = rects[rects.length - 1], first = rects[0];
   const mw = m.offsetWidth, mh = m.offsetHeight;
   let x = Math.min(Math.max(8, last.right - mw / 2), innerWidth - mw - 8);
-  let y = last.bottom + 8;
-  if (y + mh > innerHeight - 8) y = first.top - mh - 8;
+  const gap = LASTPT === 'touch' ? 30 : 8; // leave room for the phone's selection handles
+  let y = last.bottom + gap;
+  if (y + mh > innerHeight - 8) y = first.top - mh - gap;
+  if (y < 8) y = Math.min(innerHeight - mh - 8, last.bottom + gap);
   Object.assign(m.style, { left: x + 'px', top: y + 'px' });
 }
 function hideSelMenu() { $('#selmenu').classList.add('hidden'); }
@@ -2759,3 +2779,48 @@ async function copyWebImage(url) {
     h.onpointerup = () => { h.onpointermove = h.onpointerup = null; try { localStorage.setItem('fp_web_w', wp.offsetWidth); } catch {} refitSoon(); };
   };
 })();
+
+
+// ---------- Touch: two-finger pinch zoom / pan (also cancels a stroke started by the first finger) ----------
+const TOUCHES = new Map(); let firstTouchAt = 0, undoMark = -1, PINCH = null;
+pagesEl.addEventListener('pointerdown', (e) => {
+  if (e.pointerType !== 'touch') return;
+  if (!TOUCHES.size) { firstTouchAt = Date.now(); undoMark = S.undo ? S.undo.length : -1; }
+  TOUCHES.set(e.pointerId, true);
+  if (TOUCHES.size >= 2) {
+    e.stopImmediatePropagation(); e.preventDefault();
+    // end whatever the first finger started (stroke, eraser, shape...) and undo it if it was just now
+    for (const id of TOUCHES.keys()) if (id !== e.pointerId) pagesEl.dispatchEvent(new PointerEvent('pointercancel', { pointerId: id, pointerType: 'touch', bubbles: true }));
+    if (Date.now() - firstTouchAt < 900 && undoMark >= 0) setTimeout(() => { while (S.undo.length > undoMark) undo(); S.redo = []; updateUndo(); }, 0);
+    S.hlSelecting = false;
+  }
+}, true);
+const dropTouch = (e) => { if (e.pointerType === 'touch') TOUCHES.delete(e.pointerId); };
+addEventListener('pointerup', dropTouch, true); addEventListener('pointercancel', (e) => { if (e.isTrusted) dropTouch(e); }, true);
+function touchMid(t) { return [(t[0].clientX + t[1].clientX) / 2, (t[0].clientY + t[1].clientY) / 2, Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY)]; }
+pagesEl.addEventListener('touchstart', (e) => {
+  if (e.touches.length !== 2 || !S.pages || !S.pages.length) return;
+  e.preventDefault();
+  const [mx, my, d] = touchMid(e.touches); const el = S.el; const r = el.getBoundingClientRect();
+  PINCH = { el, s0: S.scale, d0: Math.max(20, d), mx0: mx, my0: my, ox: mx - r.left, oy: my - r.top, k: 1, dx: 0, dy: 0 };
+  el.style.transformOrigin = PINCH.ox + 'px ' + PINCH.oy + 'px'; el.style.willChange = 'transform';
+  hideSelMenu();
+}, { passive: false });
+pagesEl.addEventListener('touchmove', (e) => {
+  if (!PINCH) return; e.preventDefault();
+  if (e.touches.length < 2) return;
+  const [mx, my, d] = touchMid(e.touches);
+  PINCH.k = Math.max(0.3 / PINCH.s0, Math.min(5 / PINCH.s0, d / PINCH.d0));
+  PINCH.dx = mx - PINCH.mx0; PINCH.dy = my - PINCH.my0;
+  PINCH.el.style.transform = `translate(${PINCH.dx}px,${PINCH.dy}px) scale(${PINCH.k})`;
+}, { passive: false });
+function endPinch() {
+  if (!PINCH) return; const p = PINCH; PINCH = null;
+  p.el.style.transform = ''; p.el.style.willChange = ''; p.el.style.transformOrigin = '';
+  const cx = p.el.scrollLeft + p.ox, cy = p.el.scrollTop + p.oy; // content point under the fingers
+  if (Math.abs(p.k - 1) > 0.03) setScale(p.s0 * p.k);
+  const k = S.scale / p.s0;
+  p.el.scrollLeft = cx * k - p.ox - p.dx; p.el.scrollTop = cy * k - p.oy - p.dy;
+}
+pagesEl.addEventListener('touchend', (e) => { if (PINCH && e.touches.length < 2) endPinch(); });
+pagesEl.addEventListener('touchcancel', () => endPinch());
