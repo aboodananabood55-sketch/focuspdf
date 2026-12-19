@@ -1,6 +1,6 @@
 import * as pdfjsLib from 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.min.mjs';
-import { CONFIG } from './config.js?v=21';
-import { hasMarker, openDoc, buildBytes, saveOpts, shapeGeom, hlBand, ulLine } from './pdfio.js?v=21';
+import { CONFIG } from './config.js?v=22';
+import { hasMarker, openDoc, buildBytes, saveOpts, shapeGeom, hlBand, ulLine } from './pdfio.js?v=22';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.worker.min.mjs';
 const DEMO = location.hash.startsWith('#demo');
@@ -1776,13 +1776,11 @@ $('#selmenu').addEventListener('click', (e) => {
   if (act === 'hl') annotateSelection('hlr');
   else if (act === 'ul') annotateSelection('ul');
   else if (act === 'note') {
-    const rects = selectionRects(); if (!rects) return hideSelMenu();
-    const r = rects[rects.length - 1];
-    const P = S.pages.find((p) => { const bb = p.el.getBoundingClientRect(); return r.top >= bb.top && r.top <= bb.bottom; });
+    const an = selectionAnchor();
     getSelection().removeAllRanges(); hideSelMenu();
-    if (!P) return;
-    const bb = P.el.getBoundingClientRect();
-    const a = { id: rid(), type: 'note', x: round(Math.min(P.w - NOTE_DEF, (r.right - bb.left) / S.scale + 2)), s: NOTE_DEF, y: round((r.top - bb.top) / S.scale - NOTE_DEF / 2 + r.height / S.scale / 2), text: '' };
+    if (!an) return;
+    const P = an.P;
+    const a = { id: rid(), type: 'note', x: an.nx, y: an.ny, s: an.ns || NOTE_DEF, text: '' };
     pushUndo(); addAnnot(P.i, a); setTimeout(() => openNote(P, a), 0);
   }
 });
@@ -2415,17 +2413,36 @@ function selectionAnchor() {
   const r = rects[rects.length - 1], f = rects[0];
   const P = S.pages.find((p) => { const bb = p.el.getBoundingClientRect(); return r.top >= bb.top - 2 && r.top <= bb.bottom; });
   if (!P) return null;
-  const bb = P.el.getBoundingClientRect();
+  const bb = P.el.getBoundingClientRect(), k = S.scale;
+  const pu = (rc) => ({ x0: (rc.left - bb.left) / k, y0: (rc.top - bb.top) / k, x1: (rc.right - bb.left) / k, y1: (rc.bottom - bb.top) / k });
+  const F = pu(f), L = pu(r);
+  // note icon a bit smaller than the text line: big text -> not tiny, small text -> not huge
+  const sz = Math.max(6, Math.min(18, round((F.y1 - F.y0) * 0.8)));
+  // what is already on the page: text pieces and other notes
+  const busy = [];
+  const tl = P.el.querySelector('.textLayer');
+  if (tl) for (const sp of tl.querySelectorAll('span')) { if (!sp.textContent.trim()) continue; const q = pu(sp.getBoundingClientRect()); if (q.x1 - q.x0 > 0.5) busy.push(q); }
+  for (const a of (S.annots[P.i] || [])) if (a.type === 'note') { const ns = noteSize(a); busy.push({ x0: a.x, y0: a.y, x1: a.x + ns, y1: a.y + ns }); }
+  const free = (x, y) => x >= 0 && y >= 0 && x + sz <= P.w && y + sz <= P.h && !busy.some((q) => x < q.x1 - 0.3 && x + sz > q.x0 + 0.3 && y < q.y1 - 0.3 && y + sz > q.y0 + 0.3);
+  const midY = (L.y0 + L.y1) / 2 - sz / 2;
+  const cands = [
+    [F.x0, F.y0 - sz - 0.5],            // above the start of the selection (preferred)
+    [(F.x0 + F.x1) / 2 - sz / 2, F.y0 - sz - 0.5],
+    [L.x1 + 1.5, midY],                  // right after it
+    [F.x0 - sz - 1.5, (F.y0 + F.y1) / 2 - sz / 2], // before it
+    [F.x0, L.y1 + 0.5],                  // below
+  ];
+  let pos = cands.find(([x, y]) => free(x, y));
+  if (!pos) pos = F.y0 - sz - 0.5 >= 0 ? cands[0] : cands[2];
   return {
-    text: text.slice(0, 1000), P, D: S,
-    nx: round(Math.min(P.w - NOTE_DEF, (r.right - bb.left) / S.scale + 2)),
-    ny: round((r.top - bb.top) / S.scale - NOTE_DEF / 2 + r.height / S.scale / 2),
+    text: text.slice(0, 1000), P, D: S, ns: sz,
+    nx: round(Math.max(0, Math.min(P.w - sz, pos[0]))), ny: round(Math.max(0, Math.min(P.h - sz, pos[1]))),
     left: f.left, top: f.top, bottom: r.bottom,
   };
 }
 function addNoteText(an, text) {
   if (S !== an.D || S.readOnly) { toast(S.readOnly ? 'This file is read-only' : 'Switch back to that file first'); return; }
-  const a = { id: rid(), type: 'note', x: an.nx, y: an.ny, s: NOTE_DEF, text };
+  const a = { id: rid(), type: 'note', x: an.nx, y: an.ny, s: an.ns || NOTE_DEF, text };
   pushUndo(); addAnnot(an.P.i, a); toast('Added as a note');
 }
 function copyText(t) {

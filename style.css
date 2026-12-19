@@ -369,3 +369,9 @@ svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 .web-back{display:inline-block;font-size:12.5px;margin-bottom:6px}
 
 .web-src{position:absolute;left:6px;bottom:6px;font-size:10.5px;padding:1px 6px;border-radius:5px;background:rgba(20,22,26,.72);color:#fff;pointer-events:none}
+
+/* the note popup is always light yellow, so its text is always dark (also in Dark mode) */
+.note-pop,.note-pop textarea{color:#1f2328 !important;caret-color:#1f2328}
+.note-pop textarea::placeholder{color:#8a7d4f}
+.note-pop textarea::selection{background:#f3d35c;color:#1f2328}
+.note-pop .note-sz,.note-pop .note-sz *{color:#3b3420}
