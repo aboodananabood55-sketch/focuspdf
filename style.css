@@ -357,3 +357,13 @@ svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
   .toolbar{flex-wrap:wrap;row-gap:4px;overflow-x:visible;justify-content:center}
   .toolbar .tool,.toolbar .icon-btn{width:36px;height:36px}
 }
+
+.web-ai{border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:8px;padding:8px 10px;margin:0 0 12px;background:color-mix(in srgb,var(--accent) 6%,transparent)}
+.web-ai-h{font-size:11px;letter-spacing:.06em;text-transform:uppercase;opacity:.65;margin-bottom:2px}
+.web-sec{font-size:11px;letter-spacing:.06em;text-transform:uppercase;opacity:.65;margin:4px 0 6px}
+.web-res{display:block;padding:8px 10px;border-radius:8px;text-decoration:none;color:inherit !important;border:1px solid transparent}
+.web-res:hover{background:color-mix(in srgb,var(--accent) 8%,transparent);border-color:var(--line)}
+.web-res-t{font-weight:600;color:var(--accent)}
+.web-res-s{font-size:12.5px;opacity:.75;line-height:1.4}
+.web-res.weak{opacity:.6}
+.web-back{display:inline-block;font-size:12.5px;margin-bottom:6px}

@@ -1,6 +1,6 @@
 import * as pdfjsLib from 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.min.mjs';
-import { CONFIG } from './config.js?v=19';
-import { hasMarker, openDoc, buildBytes, saveOpts, shapeGeom, hlBand, ulLine } from './pdfio.js?v=19';
+import { CONFIG } from './config.js?v=20';
+import { hasMarker, openDoc, buildBytes, saveOpts, shapeGeom, hlBand, ulLine } from './pdfio.js?v=20';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.worker.min.mjs';
 const DEMO = location.hash.startsWith('#demo');
@@ -2796,13 +2796,36 @@ async function runWeb() {
     if (WEB.tab === 'images') await webImages(q, body, my); else await webArticle(q, body, my);
   } catch (err) { if (my === WEB.seq) body.innerHTML = '<div class="web-empty">Could not load results. Check the connection, or use Google below.</div>'; }
 }
+// Article tab: a list of matching Wikipedia articles to choose from (best matches first), with a short
+// Gemini explanation on top. Only an exact title match opens straight away (with "All results" to go back).
+function wikiScore(q, r) {
+  const qw = q.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2);
+  if (!qw.length) return 0;
+  const tw = r.title.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  const sn = (r.snippet || '').toLowerCase();
+  let sc = 0;
+  for (const w of qw) { const st = w.slice(0, 5); if (tw.some((x) => x.startsWith(st))) sc += 3; else if (sn.includes(st)) sc += 1; }
+  if (r.title.toLowerCase().replace(/\s*\(.*?\)/, '') === q.toLowerCase()) sc += 10;
+  return sc / qw.length;
+}
+async function wikiExact(q) {
+  const t = q.trim(); const v = [...new Set([t, t.charAt(0).toUpperCase() + t.slice(1).toLowerCase()])].join('|');
+  try {
+    const j = await fetchJSON(WIKI + '/w/api.php?action=query&format=json&origin=*&redirects=1&titles=' + encodeURIComponent(v));
+    const pg = Object.values((j.query && j.query.pages) || {}).find((p) => !('missing' in p) && !('invalid' in p));
+    return pg ? pg.title : '';
+  } catch { return ''; }
+}
+function stripTags(h) { const d = document.createElement('div'); d.innerHTML = h || ''; return d.textContent; }
 async function webArticle(q, body, my, title) {
-  let results = [];
   if (!title) {
-    const j = await fetchJSON(WIKI + '/w/api.php?action=query&list=search&format=json&origin=*&srlimit=6&srsearch=' + encodeURIComponent(q));
-    results = (j.query && j.query.search) || [];
-    if (!results.length) { if (my === WEB.seq) body.innerHTML = '<div class="web-empty">No article found for “' + esc(q) + '”. Try the Images tab or Google.</div>'; return; }
-    title = results[0].title;
+    const [exact, sj] = await Promise.all([wikiExact(q), fetchJSON(WIKI + '/w/api.php?action=query&list=search&format=json&origin=*&srlimit=12&srprop=snippet&srsearch=' + encodeURIComponent(q)).catch(() => ({}))]);
+    if (my !== WEB.seq) return;
+    const list = ((sj.query && sj.query.search) || []).map((r) => ({ title: r.title, snippet: stripTags(r.snippet), score: wikiScore(q, r) }))
+      .sort((a, b) => b.score - a.score);
+    WEB.results = { q, list };
+    if (exact) { title = exact; }
+    else { renderWikiList(q, body, my); return; }
   }
   const j = await fetchJSON(WIKI + '/w/api.php?action=parse&format=json&origin=*&prop=text&redirects=1&disableeditsection=1&disabletoc=1&page=' + encodeURIComponent(title));
   if (my !== WEB.seq) return;
@@ -2824,15 +2847,34 @@ async function webArticle(q, body, my, title) {
     else { a.setAttribute('href', h.startsWith('/') ? WIKI + h : h); a.setAttribute('target', '_blank'); a.setAttribute('rel', 'noopener'); }
   });
   const shown = j.parse.title;
-  const others = results.slice(1).filter((r) => r.title !== shown);
   body.innerHTML = '';
   const head = document.createElement('div'); head.className = 'web-ahead';
-  head.innerHTML = '<h2>' + esc(shown) + '</h2>' + (others.length ? '<div class="web-also">Also: ' + others.map((r) => '<a href="#" data-wiki="' + esc(r.title) + '">' + esc(r.title) + '</a>').join(' · ') + '</div>' : '') + '<div class="web-hint">Drag a picture onto the page, or hover it for Insert / Copy.</div>';
+  const hasList = WEB.results && WEB.results.list.length;
+  head.innerHTML = (hasList ? '<a href="#" class="web-back">‹ All results for “' + esc(WEB.results.q) + '”</a>' : '') + '<h2>' + esc(shown) + '</h2><div class="web-hint">Drag a picture onto the page, or hover it for Insert / Copy.</div>';
+  const bk = head.querySelector('.web-back'); if (bk) bk.onclick = (e) => { e.preventDefault(); e.stopPropagation(); renderWikiList(WEB.results.q, body, ++WEB.seq); };
   body.appendChild(head);
   const art = document.createElement('div'); art.className = 'web-article';
   art.append(...doc.body.childNodes); body.appendChild(art);
   body.querySelectorAll('img.web-img').forEach(decorateImg);
   body.scrollTop = 0;
+}
+function renderWikiList(q, body, my) {
+  if (my !== WEB.seq) return;
+  body.innerHTML = ''; body.scrollTop = 0;
+  // short AI explanation first (only on the Apps Script link, where Gemini is available)
+  if (HOSTED) {
+    const ai = document.createElement('div'); ai.className = 'web-ai'; ai.innerHTML = '<div class="web-ai-h">Gemini AI</div><div class="web-ai-t">Thinking…</div>'; body.appendChild(ai);
+    aiDefine(q).then((t) => { if (!t) ai.remove(); else ai.querySelector('.web-ai-t').textContent = t; });
+  }
+  const h = document.createElement('div'); h.className = 'web-sec'; h.textContent = 'Wikipedia articles — pick one'; body.appendChild(h);
+  const list = (WEB.results && WEB.results.list) || [];
+  if (!list.length) { const e = document.createElement('div'); e.className = 'web-empty'; e.textContent = 'No Wikipedia article found for “' + q + '”. Try the Images tab or Google.'; body.appendChild(e); return; }
+  for (const r of list) {
+    const it = document.createElement('a'); it.href = '#'; it.className = 'web-res' + (r.score < 1 ? ' weak' : '');
+    it.innerHTML = '<div class="web-res-t">' + esc(r.title) + '</div><div class="web-res-s">' + esc(r.snippet) + '…</div>';
+    it.onclick = (e) => { e.preventDefault(); e.stopPropagation(); const m = ++WEB.seq; body.innerHTML = '<div class="web-empty">Loading…</div>'; webArticle(q, body, m, r.title).catch(() => { if (m === WEB.seq) body.innerHTML = '<div class="web-empty">Could not load that article.</div>'; }); };
+    body.appendChild(it);
+  }
 }
 function bigThumb(src) {
   // upload.wikimedia.org/.../thumb/x/xy/Name.png/220px-Name.png -> 1000px version
@@ -2898,7 +2940,7 @@ async function copyWebImage(url) {
   const wp = webEl(); if (!wp) return;
   $('#web-close').onclick = closeWeb;
   wp.querySelectorAll('[data-webtab]').forEach((b) => b.onclick = () => webTab(b.dataset.webtab));
-  $('#web-form').onsubmit = (e) => { e.preventDefault(); WEB.q = $('#web-q').value; runWeb(); };
+  $('#web-form').onsubmit = (e) => { e.preventDefault(); WEB.q = $('#web-q').value; WEB.results = null; runWeb(); };
   $('#web-google').onclick = () => { const q = $('#web-q').value.trim(); if (q) window.open('https://www.google.com/search?q=' + encodeURIComponent(q) + (WEB.tab === 'images' ? '&tbm=isch' : ''), '_blank', 'noopener'); };
   $('#web-body').addEventListener('click', (e) => {
     const a = e.target.closest('a[data-wiki]'); if (!a) return;
