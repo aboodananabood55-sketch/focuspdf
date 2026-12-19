@@ -1,6 +1,6 @@
 import * as pdfjsLib from 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.min.mjs';
-import { CONFIG } from './config.js?v=22';
-import { hasMarker, openDoc, buildBytes, saveOpts, shapeGeom, hlBand, ulLine } from './pdfio.js?v=22';
+import { CONFIG } from './config.js?v=23';
+import { hasMarker, openDoc, buildBytes, saveOpts, shapeGeom, hlBand, ulLine } from './pdfio.js?v=23';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.worker.min.mjs';
 const DEMO = location.hash.startsWith('#demo');
@@ -1118,7 +1118,7 @@ function openNote(P, a) {
   const pop = $('#note-pop'); pop.classList.remove('hidden');
   const r = P.el.getBoundingClientRect();
   let x = r.left + (a.x + noteSize(a)) * S.scale + 8, y = r.top + a.y * S.scale;
-  x = Math.min(x, innerWidth - 300); y = Math.min(Math.max(60, y), innerHeight - 220);
+  x = Math.max(8, Math.min(x, innerWidth - Math.min(300, innerWidth - 16) - 8)); y = Math.max(8, Math.min(Math.max(60, y), innerHeight - 220));
   Object.assign(pop.style, { left: x + 'px', top: y + 'px' });
   const ta = $('#note-text'); ta.value = a.text || ''; ta.readOnly = S.readOnly; setTimeout(() => ta.focus({ preventScroll: true }), 0);
   $('#note-size').textContent = Math.round(noteSize(a));
@@ -1366,7 +1366,29 @@ function showSel() {
     }
   }
   P.el.appendChild(box);
+  fitSelBar();
 }
+// Keep the selected item's toolbar (colours, size, delete) inside the visible part of the pane:
+// never under the pane's edge, the side panels or off the screen.
+function fitSelBar() {
+  const bar = document.querySelector('.selbox .seltools'); if (!bar) return;
+  const D = S; if (!D || !D.el) return;
+  bar.style.transform = '';
+  const pr = D.el.getBoundingClientRect();
+  const L = Math.max(pr.left, 0) + 6, R = Math.min(pr.right - (D.el.offsetWidth - D.el.clientWidth), innerWidth) - 6;
+  const T = Math.max(pr.top, 0) + 4, B = Math.min(pr.bottom - (D.el.offsetHeight - D.el.clientHeight), innerHeight) - 4;
+  bar.style.maxWidth = Math.max(160, R - L) + 'px';
+  let br = bar.getBoundingClientRect(), dx = 0, dy = 0;
+  if (br.right > R) dx = R - br.right;
+  if (br.left + dx < L) dx = L - br.left;
+  // flip above/below if it would be cut off at the top or bottom of the pane
+  if (br.top < T && !bar.classList.contains('below')) { bar.classList.add('below'); br = bar.getBoundingClientRect(); }
+  else if (br.bottom > B && bar.classList.contains('below')) { bar.classList.remove('below'); br = bar.getBoundingClientRect(); }
+  if (br.top < T) dy = T - br.top; else if (br.bottom > B) dy = B - br.bottom;
+  if (dx || dy) bar.style.transform = `translate(${Math.round(dx)}px,${Math.round(dy)}px)`;
+}
+addEventListener('resize', () => { if (S && S.sel) fitSelBar(); });
+document.addEventListener('scroll', (e) => { if (S && S.sel && e.target === S.el) fitSelBar(); }, true);
 function resizeStart(e, P, a) {
   e.stopPropagation(); e.preventDefault();
   pushUndo();

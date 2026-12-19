@@ -375,3 +375,5 @@ svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 .note-pop textarea::placeholder{color:#8a7d4f}
 .note-pop textarea::selection{background:#f3d35c;color:#1f2328}
 .note-pop .note-sz,.note-pop .note-sz *{color:#3b3420}
+
+.seltools{flex-wrap:wrap;z-index:6}
