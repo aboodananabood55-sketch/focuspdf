@@ -1,6 +1,6 @@
 import * as pdfjsLib from 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.min.mjs';
-import { CONFIG } from './config.js?v=13';
-import { hasMarker, openDoc, buildBytes, saveOpts, shapeGeom, hlBand, ulLine } from './pdfio.js?v=13';
+import { CONFIG } from './config.js?v=14';
+import { hasMarker, openDoc, buildBytes, saveOpts, shapeGeom, hlBand, ulLine } from './pdfio.js?v=14';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.worker.min.mjs';
 const DEMO = location.hash.startsWith('#demo');
@@ -26,7 +26,7 @@ function modal(text, buttons) {
 }
 function fmtSize(n) { n = +n || 0; if (n < 1024) return n + ' B'; if (n < 1048576) return (n / 1024).toFixed(0) + ' KB'; return (n / 1048576).toFixed(1) + ' MB'; }
 function fmtDate(s) { if (!s) return ''; const d = new Date(s); return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' }); }
-function esc(s) { return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 
 /* ============================== Auth ============================== */
 const auth = { token: null, exp: 0, client: null, pending: null };
@@ -1380,7 +1380,7 @@ pagesEl.addEventListener('contextmenu', (e) => {
     items.push({ icon: ICON.copy, label: 'Copy', key: 'Ctrl+C', run: () => { const t = getSelection().toString(); try { document.execCommand('copy'); } catch {} if (navigator.clipboard) navigator.clipboard.writeText(t).catch(() => {}); getSelection().removeAllRanges(); toast('Copied'); } });
     items.push({ icon: ICON.translate, label: 'Translate & define', run: () => { const an = selectionAnchor(); if (an) openTranslate(an); } });
     items.push({ icon: ICON.speak, label: 'Read aloud', run: () => { const t = getSelection().toString().replace(/\s+/g, ' ').trim(); if (t) speak(t); } });
-    items.push({ icon: ICON.search, label: 'Search Google', run: () => { const t = getSelection().toString().trim(); if (t) window.open('https://www.google.com/search?q=' + encodeURIComponent(t), '_blank', 'noopener'); } });
+    items.push({ icon: ICON.search, label: 'Search', run: () => { const t = getSelection().toString().replace(/\s+/g, ' ').trim(); if (t) openWeb(t); } });
     items.push('-');
   }
   // an annotation under the cursor
@@ -1607,7 +1607,7 @@ $('#selmenu').addEventListener('click', (e) => {
   if (act === 'search') {
     const q = getSelection().toString().replace(/\s+/g, ' ').trim();
     getSelection().removeAllRanges(); hideSelMenu();
-    if (q) window.open('https://www.google.com/search?q=' + encodeURIComponent(q.slice(0, 500)), '_blank', 'noopener');
+    if (q) openWeb(q.slice(0, 200));
     return;
   }
   if (act === 'translate') { const an = selectionAnchor(); hideSelMenu(); if (an) openTranslate(an); return; }
@@ -1731,8 +1731,14 @@ document.addEventListener('paste', (e) => {
     pushUndo(); addAnnot(pi, a); setTool('pointer'); select(pi, a);
   }
 });
-pagesEl.addEventListener('dragover', (e) => { if ([...e.dataTransfer.items].some((i) => i.type.startsWith('image/'))) e.preventDefault(); });
+pagesEl.addEventListener('dragover', (e) => { if ([...e.dataTransfer.items].some((i) => i.type.startsWith('image/') || i.type === 'application/x-fp-img')) e.preventDefault(); });
 pagesEl.addEventListener('drop', (e) => {
+  const webUrl = e.dataTransfer.getData('application/x-fp-img');
+  if (webUrl) {
+    e.preventDefault(); if (S.readOnly) return toast('This file is read-only');
+    const P = pageFromEvent(e); if (P) { const [x, y] = pagePoint(P, e); S.lastPos = { pi: P.i, x, y, t: Date.now() }; }
+    insertWebImage(webUrl); return;
+  }
   const f = [...e.dataTransfer.files].find((x) => x.type.startsWith('image/')); if (!f) return;
   e.preventDefault(); const P = pageFromEvent(e); if (S.readOnly) return;
   if (P) { const [x, y] = pagePoint(P, e); S.lastPos = { pi: P.i, x, y, t: Date.now() }; }
@@ -2573,3 +2579,149 @@ applyTheme();
 if (!DEMO && (!CONFIG.CLIENT_ID || CONFIG.CLIENT_ID.startsWith('PASTE'))) {
   show('login'); $('#btn-login').disabled = true; $('#login-msg').textContent = 'Client ID is missing in config.js';
 } else route();
+
+
+// ---------- In-app search panel (Article + Images, side by side with the PDF) ----------
+const WEB = { q: '', tab: localStorage.getItem('fp_web_tab') || 'article', seq: 0 };
+const WIKI = 'https://en.wikipedia.org';
+function webEl() { return $('#webpanel'); }
+function openWeb(q) {
+  const wp = webEl(); wp.classList.remove('hidden');
+  try { const w = +localStorage.getItem('fp_web_w'); if (w >= 280) wp.style.width = w + 'px'; } catch {}
+  $('#web-q').value = q; WEB.q = q; webTab(WEB.tab); refitSoon();
+}
+function closeWeb() { webEl().classList.add('hidden'); refitSoon(); }
+function refitSoon() { requestAnimationFrame(() => { for (const d of DOCS) d.lastWidth = -1; refitVisible(); }); }
+function webTab(t) {
+  WEB.tab = t; try { localStorage.setItem('fp_web_tab', t); } catch {}
+  webEl().querySelectorAll('[data-webtab]').forEach((b) => b.classList.toggle('on', b.dataset.webtab === t));
+  runWeb();
+}
+async function runWeb() {
+  const q = WEB.q.trim(); const body = $('#web-body'); const my = ++WEB.seq;
+  if (!q) { body.innerHTML = '<div class="web-empty">Type something to search.</div>'; return; }
+  body.innerHTML = '<div class="web-empty">Searching…</div>'; body.scrollTop = 0;
+  try {
+    if (WEB.tab === 'images') await webImages(q, body, my); else await webArticle(q, body, my);
+  } catch (err) { if (my === WEB.seq) body.innerHTML = '<div class="web-empty">Could not load results. Check the connection, or use Google below.</div>'; }
+}
+async function webArticle(q, body, my, title) {
+  let results = [];
+  if (!title) {
+    const j = await fetchJSON(WIKI + '/w/api.php?action=query&list=search&format=json&origin=*&srlimit=6&srsearch=' + encodeURIComponent(q));
+    results = (j.query && j.query.search) || [];
+    if (!results.length) { if (my === WEB.seq) body.innerHTML = '<div class="web-empty">No article found for “' + esc(q) + '”. Try the Images tab or Google.</div>'; return; }
+    title = results[0].title;
+  }
+  const j = await fetchJSON(WIKI + '/w/api.php?action=parse&format=json&origin=*&prop=text&redirects=1&disableeditsection=1&disabletoc=1&page=' + encodeURIComponent(title));
+  if (my !== WEB.seq) return;
+  const doc = new DOMParser().parseFromString((j.parse && j.parse.text && j.parse.text['*']) || '', 'text/html');
+  doc.querySelectorAll('script,style,link,meta,iframe,object,embed,form,.mw-editsection,.navbox,.metadata,.mbox-small,.ambox,.reflist,.references,.mw-references-wrap,.sistersitebox,.noprint,.hatnote,sup.reference,.mw-empty-elt,.portalbox,.side-box').forEach((n) => n.remove());
+  doc.querySelectorAll('*').forEach((n) => { for (const at of [...n.attributes]) { const nm = at.name.toLowerCase(); if (nm.startsWith('on') || nm === 'style') n.removeAttribute(at.name); } });
+  doc.querySelectorAll('img').forEach((im) => {
+    let src = im.getAttribute('src') || ''; if (src.startsWith('//')) src = 'https:' + src;
+    im.setAttribute('src', src); im.removeAttribute('srcset'); im.setAttribute('loading', 'lazy');
+    const w = +im.getAttribute('width') || 0; if (w && w < 40) { im.classList.add('web-tiny'); return; }
+    im.classList.add('web-img'); im.setAttribute('data-full', bigThumb(src));
+    const a = im.closest('a'); if (a) a.replaceWith(im);
+  });
+  doc.querySelectorAll('a').forEach((a) => {
+    const h = a.getAttribute('href') || '';
+    const m = /^\/wiki\/([^#?]+)/.exec(h);
+    if (m && !/^(File|Special|Help|Wikipedia|Category|Template|Portal|Talk):/i.test(decodeURIComponent(m[1]))) { a.setAttribute('data-wiki', decodeURIComponent(m[1]).replace(/_/g, ' ')); a.setAttribute('href', '#'); }
+    else if (h.startsWith('#')) { a.removeAttribute('href'); }
+    else { a.setAttribute('href', h.startsWith('/') ? WIKI + h : h); a.setAttribute('target', '_blank'); a.setAttribute('rel', 'noopener'); }
+  });
+  const shown = j.parse.title;
+  const others = results.slice(1).filter((r) => r.title !== shown);
+  body.innerHTML = '';
+  const head = document.createElement('div'); head.className = 'web-ahead';
+  head.innerHTML = '<h2>' + esc(shown) + '</h2>' + (others.length ? '<div class="web-also">Also: ' + others.map((r) => '<a href="#" data-wiki="' + esc(r.title) + '">' + esc(r.title) + '</a>').join(' · ') + '</div>' : '') + '<div class="web-hint">Drag a picture onto the page, or hover it for Insert / Copy.</div>';
+  body.appendChild(head);
+  const art = document.createElement('div'); art.className = 'web-article';
+  art.append(...doc.body.childNodes); body.appendChild(art);
+  body.querySelectorAll('img.web-img').forEach(decorateImg);
+  body.scrollTop = 0;
+}
+function bigThumb(src) {
+  // upload.wikimedia.org/.../thumb/x/xy/Name.png/220px-Name.png -> 1000px version
+  const m = /^(https:\/\/upload\.wikimedia\.org\/.+\/thumb\/.+\/)(\d+)px-([^/]+)$/.exec(src);
+  return m ? m[1] + '1000px-' + m[3] : src;
+}
+async function webImages(q, body, my) {
+  const u = 'https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrnamespace=6&gsrlimit=40&prop=imageinfo&iiprop=url|mime|size&iiurlwidth=1000&gsrsearch=' + encodeURIComponent(q + ' filetype:bitmap|drawing');
+  const j = await fetchJSON(u);
+  if (my !== WEB.seq) return;
+  const pages = Object.values((j.query && j.query.pages) || {}).sort((a, b) => a.index - b.index);
+  const items = pages.map((p) => p.imageinfo && p.imageinfo[0]).filter((ii) => ii && ii.thumburl && /image\/(jpeg|png|gif|webp|svg)/.test(ii.mime));
+  body.innerHTML = '';
+  if (!items.length) { body.innerHTML = '<div class="web-empty">No pictures found for “' + esc(q) + '”. Try fewer words, or Google Images below.</div>'; return; }
+  const hint = document.createElement('div'); hint.className = 'web-hint'; hint.textContent = 'Drag a picture onto the page, or hover it for Insert / Copy.'; body.appendChild(hint);
+  const grid = document.createElement('div'); grid.className = 'web-grid';
+  for (const ii of items) {
+    const im = document.createElement('img'); im.loading = 'lazy'; im.className = 'web-img';
+    im.src = ii.thumburl.replace(/\/1000px-/, '/330px-'); im.dataset.full = ii.thumburl;
+    im.title = decodeURIComponent((ii.descriptionurl || '').split('File:')[1] || '').replace(/_/g, ' ');
+    grid.appendChild(im);
+  }
+  body.appendChild(grid);
+  grid.querySelectorAll('img.web-img').forEach(decorateImg);
+}
+function decorateImg(im) {
+  im.draggable = true;
+  im.addEventListener('dragstart', (e) => { e.dataTransfer.setData('application/x-fp-img', im.dataset.full || im.src); e.dataTransfer.setData('text/uri-list', im.dataset.full || im.src); e.dataTransfer.effectAllowed = 'copy'; });
+  const wrap = document.createElement('span'); wrap.className = 'web-iw';
+  im.replaceWith(wrap); wrap.appendChild(im);
+  const bar = document.createElement('span'); bar.className = 'web-ibar';
+  bar.innerHTML = '<button data-a="ins">Insert</button><button data-a="copy">Copy</button>';
+  bar.onclick = (e) => { const a = e.target.dataset.a; if (a === 'ins') insertWebImage(im.dataset.full || im.src); if (a === 'copy') copyWebImage(im.dataset.full || im.src); };
+  wrap.appendChild(bar);
+}
+async function fetchImageBlob(url) {
+  let r = await fetch(url); if (!r.ok) throw new Error(r.status);
+  let b = await r.blob();
+  if (b.type === 'image/svg+xml' || /\.svg$/i.test(url)) { // rasterise SVG
+    const im = new Image(); const u = URL.createObjectURL(b); im.src = u; await im.decode();
+    const c = document.createElement('canvas'); const k = 1200 / Math.max(im.naturalWidth || 600, im.naturalHeight || 600);
+    c.width = Math.round((im.naturalWidth || 600) * k); c.height = Math.round((im.naturalHeight || 600) * k);
+    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(im, 0, 0, c.width, c.height); URL.revokeObjectURL(u);
+    b = await new Promise((res) => c.toBlob(res, 'image/png'));
+  }
+  return b;
+}
+async function insertWebImage(url) {
+  if (S === EMPTY || !S.pages || !S.pages.length) return toast('Open a PDF first');
+  if (S.readOnly) return toast('This file is read-only');
+  toast('Adding picture…');
+  try { await addImage(await fetchImageBlob(url)); } catch { toast('Could not load that picture'); }
+}
+async function copyWebImage(url) {
+  try {
+    let b = await fetchImageBlob(url);
+    if (b.type !== 'image/png') { const bm = await createImageBitmap(b); const c = document.createElement('canvas'); c.width = bm.width; c.height = bm.height; c.getContext('2d').drawImage(bm, 0, 0); b = await new Promise((r) => c.toBlob(r, 'image/png')); }
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': b })]);
+    toast('Picture copied — press Ctrl+V on the page');
+  } catch { toast('Copy blocked here — drag it or use Insert instead'); }
+}
+(function initWeb() {
+  const wp = webEl(); if (!wp) return;
+  $('#web-close').onclick = closeWeb;
+  wp.querySelectorAll('[data-webtab]').forEach((b) => b.onclick = () => webTab(b.dataset.webtab));
+  $('#web-form').onsubmit = (e) => { e.preventDefault(); WEB.q = $('#web-q').value; runWeb(); };
+  $('#web-google').onclick = () => { const q = $('#web-q').value.trim(); if (q) window.open('https://www.google.com/search?q=' + encodeURIComponent(q) + (WEB.tab === 'images' ? '&tbm=isch' : ''), '_blank', 'noopener'); };
+  $('#web-body').addEventListener('click', (e) => {
+    const a = e.target.closest('a[data-wiki]'); if (!a) return;
+    e.preventDefault(); const t = a.dataset.wiki; WEB.q = t; $('#web-q').value = t; WEB.tab = 'article';
+    wp.querySelectorAll('[data-webtab]').forEach((b) => b.classList.toggle('on', b.dataset.webtab === 'article'));
+    const body = $('#web-body'); const my = ++WEB.seq; body.innerHTML = '<div class="web-empty">Loading…</div>';
+    webArticle(t, body, my, t).catch(() => { if (my === WEB.seq) body.innerHTML = '<div class="web-empty">Could not load that article.</div>'; });
+  });
+  wp.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Escape') closeWeb(); });
+  // drag the left edge to resize
+  const h = $('#web-resize');
+  h.onpointerdown = (e) => {
+    e.preventDefault(); h.setPointerCapture(e.pointerId); const x0 = e.clientX, w0 = wp.offsetWidth;
+    h.onpointermove = (ev) => { wp.style.width = Math.max(280, Math.min(window.innerWidth * 0.7, w0 + (x0 - ev.clientX))) + 'px'; };
+    h.onpointerup = () => { h.onpointermove = h.onpointerup = null; try { localStorage.setItem('fp_web_w', wp.offsetWidth); } catch {} refitSoon(); };
+  };
+})();
