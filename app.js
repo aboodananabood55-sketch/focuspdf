@@ -1,6 +1,6 @@
 import * as pdfjsLib from 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.min.mjs';
-import { CONFIG } from './config.js?v=17';
-import { hasMarker, openDoc, buildBytes, saveOpts, shapeGeom, hlBand, ulLine } from './pdfio.js?v=17';
+import { CONFIG } from './config.js?v=18';
+import { hasMarker, openDoc, buildBytes, saveOpts, shapeGeom, hlBand, ulLine } from './pdfio.js?v=18';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.worker.min.mjs';
 const DEMO = location.hash.startsWith('#demo');
@@ -2443,6 +2443,14 @@ async function googleTranslate(text, sl, tl) {
   const u = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${sl}&tl=${tl}&hl=en&dt=t&dt=bd&dt=md&dt=rm&dj=1&q=` + encodeURIComponent(text);
   return fetchJSON(u);
 }
+// Last resort: a short AI definition (Gemini, through the user's own Apps Script — the key never reaches the browser).
+function aiDefine(text) {
+  return new Promise((res) => {
+    const run = HOSTED && hostRun(); if (!run) return res('');
+    const t = setTimeout(() => res(''), 15000);
+    try { run.withSuccessHandler((r) => { clearTimeout(t); res(typeof r === 'string' ? r.trim() : ''); }).withFailureHandler(() => { clearTimeout(t); res(''); }).aiDefine(String(text).slice(0, 1500)); } catch { clearTimeout(t); res(''); }
+  });
+}
 async function getDefinitions(text, g) {
   const out = [];
   const word = text.trim();
@@ -2458,12 +2466,20 @@ async function getDefinitions(text, g) {
   if (!out.length && g && g.definitions) {
     for (const d of g.definitions) for (const en of (d.entry || []).slice(0, 2)) out.push({ pos: d.pos, def: en.gloss, ex: en.example, src: 'Google' });
   }
-  if (!out.length && /^[A-Za-z][A-Za-z0-9'\- ]{1,60}$/.test(word) && word.split(' ').length <= 5) {
+  const nw = word.split(/\s+/).length;
+  if (!out.length && /^[A-Za-z][A-Za-z0-9'\-, ]{1,80}$/.test(word) && nw <= 6) {
+    // find the real article title (titles are case-sensitive after the first letter, e.g. "Postpartum blues")
     try {
-      const j = await fetchJSON('https://en.wikipedia.org/api/rest_v1/page/summary/' + encodeURIComponent(word.replace(/ /g, '_')));
-      if (j.extract && j.type !== 'disambiguation') out.push({ pos: '', def: j.extract.split(/(?<=\.)\s/).slice(0, 2).join(' '), src: 'Wikipedia', url: j.content_urls && j.content_urls.desktop && j.content_urls.desktop.page });
+      const sj = await fetchJSON('https://en.wikipedia.org/w/api.php?action=query&list=search&format=json&origin=*&srlimit=3&srsearch=' + encodeURIComponent(word));
+      const words = word.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2);
+      const hit = ((sj.query && sj.query.search) || []).find((r) => { const t = (r.title + ' ' + r.snippet).toLowerCase(); return words.filter((w) => t.includes(w)).length >= Math.ceil(words.length * 0.6); });
+      if (hit) {
+        const j = await fetchJSON('https://en.wikipedia.org/api/rest_v1/page/summary/' + encodeURIComponent(hit.title.replace(/ /g, '_')));
+        if (j.extract && j.type !== 'disambiguation') out.push({ pos: '', def: j.extract.split(/(?<=\.)\s/).slice(0, 2).join(' '), src: 'Wikipedia', url: j.content_urls && j.content_urls.desktop && j.content_urls.desktop.page });
+      }
     } catch {}
   }
+  if (!out.length) { const ai = await aiDefine(word); if (ai) out.push({ pos: '', def: ai, src: 'Gemini AI' }); }
   return out.slice(0, 6);
 }
 function langSelect(cur, withAuto, onChange) {
