@@ -1,6 +1,6 @@
 import * as pdfjsLib from 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.min.mjs';
-import { CONFIG } from './config.js?v=29';
-import { hasMarker, openDoc, buildBytes, saveOpts, shapeGeom, hlBand, ulLine } from './pdfio.js?v=29';
+import { CONFIG } from './config.js?v=30';
+import { hasMarker, openDoc, buildBytes, saveOpts, shapeGeom, hlBand, ulLine } from './pdfio.js?v=30';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.worker.min.mjs';
 const DEMO = location.hash.startsWith('#demo');
@@ -1641,6 +1641,7 @@ pagesEl.addEventListener('contextmenu', (e) => {
     items.push('-');
   }
   if (typeof setTool === 'function' && document.querySelector('.tool[data-tool="snip"]')) items.push({ icon: ICON.snip, label: 'Snip area as image', key: 'S', run: () => setTool('snip') });
+  items.push({ icon: ICON.image, label: 'Copy page as image', run: () => copyPageImage(P.i) });
   items.push({ icon: ICON.bm, label: getBookmarks().includes(P.i) ? 'Remove bookmark' : 'Bookmark this page', key: 'B', run: () => { scrollToPage(P.i, Math.max(0, (S.el.scrollTop - P.el.offsetTop) / P.el.offsetHeight)); toggleBookmark(); } });
   showCtx(e.clientX, e.clientY, items);
 });
@@ -2428,6 +2429,7 @@ function renderBookmarksPanel() {
     x.onclick = (e) => { e.stopPropagation(); setBookmarks(getBookmarks(D).filter((p) => p !== pg), D); updateBookmarkBtn(); renderBookmarksPanel(); };
     row.append(main, x);
     row.onclick = () => { if (D === S) { scrollToPage(pg); updateBookmarkBtn(); } };
+    row.oncontextmenu = (e) => { e.preventDefault(); if (D === S) pageMenu(pg, e.clientX, e.clientY); };
     wrap.appendChild(row);
   }
   if (S === D && SB.open && SB.tab === 'bookmarks') body.replaceChildren(wrap);
@@ -2880,10 +2882,20 @@ const PG_ICON = {
   dup: '<svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 00-2-2H6a2 2 0 00-2 2v11a2 2 0 002 2h2"/></svg>',
   del: '<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>',
   dl: '<svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5"/><path d="M5 20h14"/></svg>',
+  img: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="M21 15l-3.1-3.1a2 2 0 00-2.8 0L6 21"/></svg>',
 };
+// whole page (with highlights, notes, drawings) as a sharp PNG on the clipboard — paste anywhere with Ctrl+V
+async function copyPageImage(i) {
+  const P = S.pages[i]; if (!P) return;
+  hideCtx(); toast('Copying page ' + (i + 1) + '…');
+  await ensurePage(P);
+  copyRegion(P, [0, 0, P.vp.width, P.vp.height]);
+}
 function pageMenu(i, x, y) {
   const n = S.pages.length;
   showCtx(x, y, [
+    { icon: PG_ICON.img, label: 'Copy page as image', run: () => copyPageImage(i) },
+    '-',
     { icon: PG_ICON.rotR, label: 'Rotate right', run: () => pageOp('rotate', i, { by: 90 }) },
     { icon: PG_ICON.rotL, label: 'Rotate left', run: () => pageOp('rotate', i, { by: -90 }) },
     '-',
