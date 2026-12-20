@@ -387,3 +387,8 @@ svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 .sw-plus::after{content:'+';position:absolute;inset:3px;border-radius:50%;background:#fff;display:flex;align-items:center;justify-content:center;color:#3b3f46}
 [data-theme=dark] .sw-plus::after{background:var(--card);color:#d3d7dd}
 .sw-plus{font-size:0}
+
+.selbox.nobar .seltools{display:none}
+/* the bar never covers its item: natural width, anchored to the item's edge (extra rows grow away from it) */
+.seltools{width:max-content;top:auto;bottom:calc(100% + 7px)}
+.seltools.below{bottom:auto;top:calc(100% + 7px)}

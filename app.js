@@ -1,6 +1,6 @@
 import * as pdfjsLib from 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.min.mjs';
-import { CONFIG } from './config.js?v=25';
-import { hasMarker, openDoc, buildBytes, saveOpts, shapeGeom, hlBand, ulLine } from './pdfio.js?v=25';
+import { CONFIG } from './config.js?v=26';
+import { hasMarker, openDoc, buildBytes, saveOpts, shapeGeom, hlBand, ulLine } from './pdfio.js?v=26';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.worker.min.mjs';
 const DEMO = location.hash.startsWith('#demo');
@@ -876,6 +876,7 @@ document.addEventListener('selectionchange', () => {
 // Double-click selects the whole word, even when the PDF splits a word across several text pieces.
 const WORDCH = /[\p{L}\p{N}_'’\-]/u;
 document.addEventListener('dblclick', (e) => {
+  if (S.editing) return; // double-click opened a text box for editing: don't select the page's word underneath
   const span = e.target.closest && e.target.closest('.textLayer span');
   if (!span) return;
   const pos = document.caretPositionFromPoint ? document.caretPositionFromPoint(e.clientX, e.clientY) : null;
@@ -1353,7 +1354,7 @@ function showSel() {
   if (!S.sel) return;
   const { pi, a } = S.sel; const P = S.pages[pi];
   const [x0, y0, x1, y1] = bbox(a); const k = S.scale;
-  const box = document.createElement('div'); box.className = 'selbox';
+  const box = document.createElement('div'); box.className = 'selbox' + (S.sel.nobar ? ' nobar' : '');
   Object.assign(box.style, { left: (x0 * k - 3) + 'px', top: (y0 * k - 3) + 'px', width: ((x1 - x0) * k + 6) + 'px', height: ((y1 - y0) * k + 6) + 'px' });
   if (!S.readOnly) {
     const bar = document.createElement('div'); bar.className = 'seltools';
@@ -1471,8 +1472,12 @@ pagesEl.addEventListener('pointerdown', (e) => {
       return;
     }
     e.preventDefault();
-    select(P.i, a);
-    if (!S.readOnly) dragMove(e, P, a, x, y);
+    // While the item is held / dragged only its outline shows (so its edges stay visible);
+    // the colour / size bar appears only after a click (press and release without moving).
+    S.sel = { pi: P.i, a, nobar: true }; showSel();
+    const showBar = () => { if (S.sel && S.sel.a === a) { S.sel.nobar = false; showSel(); } };
+    if (S.readOnly) { showBar(); return; }
+    dragMove(e, P, a, x, y, (moved) => { if (!moved) showBar(); });
     return;
   }
   if (t === 'snip') return startSnip(e, P, x, y);
@@ -1634,7 +1639,7 @@ function fingerScroll(e) {
   addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up);
 }
 
-function dragMove(e, P, a, x, y) {
+function dragMove(e, P, a, x, y, done) {
   let lx = x, ly = y, moved = false;
   const mv = (ev) => {
     const [nx, ny] = pagePoint(P, ev);
@@ -1642,7 +1647,7 @@ function dragMove(e, P, a, x, y) {
     if (!moved) { pushUndo(); moved = true; }
     translate(a, nx - lx, ny - ly); lx = nx; ly = ny; drawPage(P); showSel();
   };
-  const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); if (moved) { roundAnnot(a); markDirty(); } };
+  const up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); if (moved) { roundAnnot(a); markDirty(); } if (done) done(moved); };
   addEventListener('pointermove', mv); addEventListener('pointerup', up);
 }
 function roundAnnot(a) { if (a.points) a.points = a.points.map(([x, y]) => [round(x), round(y)]); else if (a.rects) a.rects = a.rects.map((r) => r.map(round)); else { a.x = round(a.x); a.y = round(a.y); } }
@@ -1898,7 +1903,7 @@ function editText(P, a, isNew) {
   const before = isNew ? null : JSON.stringify(S.annots);
   const place = () => {
     const k = S.scale;
-    Object.assign(ta.style, { left: a.x * k + 'px', top: a.y * k + 'px', width: a.w * k + 'px', fontSize: a.size * k + 'px', color: a.color, padding: PAD * k + 'px' });
+    Object.assign(ta.style, { left: a.x * k + 'px', top: a.y * k + 'px', width: a.w * k + 'px', fontSize: a.size * k + 'px', color: inkColor(a.color), caretColor: inkColor(a.color), padding: PAD * k + 'px' }); // same colour as on the page (black text shows white in Dark mode)
     ta.style.height = 'auto'; ta.style.height = Math.max(a.size * 1.3 * k + PAD * 2 * k, ta.scrollHeight) + 'px';
   };
   const ed = {
