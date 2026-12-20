@@ -1,6 +1,6 @@
 import * as pdfjsLib from 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.min.mjs';
-import { CONFIG } from './config.js?v=27';
-import { hasMarker, openDoc, buildBytes, saveOpts, shapeGeom, hlBand, ulLine } from './pdfio.js?v=27';
+import { CONFIG } from './config.js?v=28';
+import { hasMarker, openDoc, buildBytes, saveOpts, shapeGeom, hlBand, ulLine } from './pdfio.js?v=28';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.worker.min.mjs';
 const DEMO = location.hash.startsWith('#demo');
@@ -1098,6 +1098,15 @@ function layoutText(ctx, a) {
   }
   return lines;
 }
+// New text boxes (a.aw) are exactly as wide as their text: they grow with every letter and only
+// wrap at the page edge. Resizing a box by hand turns this off (a.aw = 0) and keeps that width.
+function fitTextWidth(a, text, P) {
+  const c = fitTextWidth.c || (fitTextWidth.c = document.createElement('canvas').getContext('2d'));
+  c.font = `${a.size}px ${FONT}`;
+  const widest = Math.max(0, ...String(text || '').split('\n').map((l) => c.measureText(l).width));
+  const max = Math.max(a.size * 2, (P ? P.w : 600) - a.x - 2);
+  return Math.round(Math.min(max, Math.max(a.size * 1.2, widest + PAD * 2 + a.size * 0.45)) * 100) / 100;
+}
 function textHeight(a) { const c = document.createElement('canvas').getContext('2d'); return layoutText(c, a).length * a.size * 1.3 + PAD * 2; }
 function drawTextBox(ctx, a) {
   const lines = layoutText(ctx, a);
@@ -1430,7 +1439,7 @@ function resizeStart(e, P, a) {
   const sx = e.clientX, ow = a.w, oh = a.h, ratio = a.h / a.w;
   const mv = (ev) => {
     const dx = (ev.clientX - sx) / S.scale;
-    a.w = Math.max(24, ow + dx);
+    a.w = Math.max(24, ow + dx); if (a.type === 'text') a.aw = 0;
     if (a.type === 'img') a.h = a.w * ratio; else a.h = textHeight(a);
     drawPage(P); showSel();
   };
@@ -1510,7 +1519,7 @@ pagesEl.addEventListener('pointerdown', (e) => {
 });
 function createTextAt(P, x, y) {
   const st = TOOLSTYLE.text;
-  const na = { id: rid(), type: 'text', x: round(x), y: round(y - st.width * 0.7), w: Math.min(260, P.w - x - 4) > 60 ? 220 : Math.max(60, P.w - x - 4), h: st.width * 1.3 + PAD * 2, text: '', size: st.width, color: st.color };
+  const na = { id: rid(), type: 'text', aw: 1, x: round(x), y: round(y - st.width * 0.7), w: st.width * 1.2, h: st.width * 1.3 + PAD * 2, text: '', size: st.width, color: st.color };
   pushUndo(); S.annots[P.i].push(na); editText(P, na, true);
 }
 function createNoteAt(P, x, y) {
@@ -1912,6 +1921,7 @@ function editText(P, a, isNew) {
   const before = isNew ? null : JSON.stringify(S.annots);
   const place = () => {
     const k = S.scale;
+    if (a.aw) a.w = fitTextWidth(a, ta.value, P);
     Object.assign(ta.style, { left: a.x * k + 'px', top: a.y * k + 'px', width: a.w * k + 'px', fontSize: a.size * k + 'px', color: inkColor(a.color), caretColor: inkColor(a.color), padding: PAD * k + 'px' }); // same colour as on the page (black text shows white in Dark mode)
     ta.style.height = 'auto'; ta.style.height = Math.max(a.size * 1.3 * k + PAD * 2 * k, ta.scrollHeight) + 'px';
   };

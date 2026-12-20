@@ -394,3 +394,4 @@ svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 .seltools.below{bottom:auto;top:calc(100% + 7px)}
 
 #upd-bar{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:100;border:0;border-radius:10px;padding:10px 16px;background:var(--accent);color:#fff;font:inherit;font-size:14px;box-shadow:0 6px 20px rgba(0,0,0,.25);cursor:pointer}
+
