@@ -1,6 +1,6 @@
 import * as pdfjsLib from 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.min.mjs';
-import { CONFIG } from './config.js?v=28';
-import { hasMarker, openDoc, buildBytes, saveOpts, shapeGeom, hlBand, ulLine } from './pdfio.js?v=28';
+import { CONFIG } from './config.js?v=29';
+import { hasMarker, openDoc, buildBytes, saveOpts, shapeGeom, hlBand, ulLine } from './pdfio.js?v=29';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.worker.min.mjs';
 const DEMO = location.hash.startsWith('#demo');
@@ -2246,8 +2246,20 @@ function buildThumbs(D) {
   }, { root: $('#sb-body'), rootMargin: '400px 0px' });
   D.pages.forEach((P, i) => {
     const t = document.createElement('div'); t.className = 'thumb'; t.dataset.i = i;
-    t.innerHTML = `<div class="th-img" style="width:${TW}px;height:${Math.round(TW * P.h / P.w)}px"></div><div class="th-n">${i + 1}</div>`;
-    t.onclick = () => { if (D === S) scrollToPage(i); };
+    t.innerHTML = `<div class="th-img" style="width:${TW}px;height:${Math.round(TW * P.h / P.w)}px"></div><div class="th-n">${i + 1}</div><button class="th-more" title="Page options">⋮</button>`;
+    t.onclick = (e) => { if (e.target.closest('.th-more')) return; if (D === S) scrollToPage(i); };
+    t.querySelector('.th-more').onclick = (e) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); pageMenu(i, r.left, r.bottom + 2); };
+    t.oncontextmenu = (e) => { e.preventDefault(); pageMenu(i, e.clientX, e.clientY); };
+    t.draggable = true;
+    t.ondragstart = (e) => { e.dataTransfer.setData('application/x-fp-page', String(i)); e.dataTransfer.effectAllowed = 'move'; t.classList.add('dragging'); };
+    t.ondragend = () => t.classList.remove('dragging');
+    t.ondragover = (e) => { if (![...e.dataTransfer.types].includes('application/x-fp-page')) return; e.preventDefault(); const r = t.getBoundingClientRect(); t.classList.toggle('drop-before', e.clientY < r.top + r.height / 2); t.classList.toggle('drop-after', e.clientY >= r.top + r.height / 2); };
+    t.ondragleave = () => t.classList.remove('drop-before', 'drop-after');
+    t.ondrop = (e) => {
+      const from = +e.dataTransfer.getData('application/x-fp-page'); if (isNaN(from)) return; e.preventDefault();
+      const after = t.classList.contains('drop-after'); t.classList.remove('drop-before', 'drop-after');
+      let to = i + (after ? 1 : 0); if (from < to) to--; if (to !== from) pageOp('move', from, { to });
+    };
     wrap.appendChild(t); obs.observe(t);
   });
   wrap._obs = obs;
@@ -2857,6 +2869,222 @@ function uploadBytes(id, bytes, onp) {
     } catch (e) { rej(e); }
   });
 }
+
+/* ============================== Page tools (sidebar ▸ Pages: ⋮ / right-click / long-press) ============================== */
+const PG_ICON = {
+  rotR: '<svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 11-2.3-5.6"/><path d="M20 4v5h-5"/></svg>',
+  rotL: '<svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 102.3-5.6"/><path d="M4 4v5h5"/></svg>',
+  up: '<svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg>',
+  down: '<svg viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></svg>',
+  ins: '<svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M12 9v6M9 12h6"/></svg>',
+  dup: '<svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 00-2-2H6a2 2 0 00-2 2v11a2 2 0 002 2h2"/></svg>',
+  del: '<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>',
+  dl: '<svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5"/><path d="M5 20h14"/></svg>',
+};
+function pageMenu(i, x, y) {
+  const n = S.pages.length;
+  showCtx(x, y, [
+    { icon: PG_ICON.rotR, label: 'Rotate right', run: () => pageOp('rotate', i, { by: 90 }) },
+    { icon: PG_ICON.rotL, label: 'Rotate left', run: () => pageOp('rotate', i, { by: -90 }) },
+    '-',
+    ...(i > 0 ? [{ icon: PG_ICON.up, label: 'Move up', run: () => pageOp('move', i, { to: i - 1 }) }] : []),
+    ...(i < n - 1 ? [{ icon: PG_ICON.down, label: 'Move down', run: () => pageOp('move', i, { to: i + 1 }) }] : []),
+    '-',
+    { icon: PG_ICON.ins, label: 'Insert blank page above', run: () => pageOp('insert', i, { at: i }) },
+    { icon: PG_ICON.ins, label: 'Insert blank page below', run: () => pageOp('insert', i, { at: i + 1 }) },
+    { icon: PG_ICON.ins, label: 'Insert page… (size / position)', run: () => insertPageDialog(i) },
+    { icon: PG_ICON.dup, label: 'Duplicate page', run: () => pageOp('duplicate', i) },
+    { icon: PG_ICON.dl, label: 'Save this page as PDF', run: () => pageOp('extract', i) },
+    '-',
+    { icon: PG_ICON.del, label: 'Delete page', danger: true, run: () => pageOp('delete', i) },
+  ]);
+}
+// sizes in PDF points (1 mm = 2.8346 pt)
+const PAGE_SIZES = { A4: [595.28, 841.89], A5: [419.53, 595.28], A3: [841.89, 1190.55], Letter: [612, 792], Legal: [612, 1008] };
+function insertPageDialog(i) {
+  document.querySelector('.pgdlg')?.remove();
+  const P = S.pages[i];
+  const d = document.createElement('div'); d.className = 'pgdlg';
+  d.innerHTML = `<div class="pgdlg-box">
+    <div class="pgdlg-h">Insert a blank page</div>
+    <label>Size <select id="pg-size"><option value="same">Same as page ${i + 1}</option>${Object.keys(PAGE_SIZES).map((k) => `<option>${k}</option>`).join('')}<option value="custom">Custom (mm)…</option></select></label>
+    <div class="pgdlg-row hidden" id="pg-custom"><input id="pg-w" type="number" min="20" max="2000" value="210"> × <input id="pg-h" type="number" min="20" max="2000" value="297"> mm</div>
+    <label>Orientation <select id="pg-or"><option value="p">Portrait</option><option value="l">Landscape</option></select></label>
+    <label>Position <select id="pg-pos"><option value="below">Below page ${i + 1}</option><option value="above">Above page ${i + 1}</option></select></label>
+    <div class="pgdlg-btns"><button class="btn" id="pg-cancel">Cancel</button><button class="btn primary" id="pg-ok">Insert</button></div></div>`;
+  document.body.appendChild(d);
+  const sz = d.querySelector('#pg-size'), orr = d.querySelector('#pg-or');
+  const syncOr = () => { d.querySelector('#pg-custom').classList.toggle('hidden', sz.value !== 'custom'); orr.disabled = sz.value === 'same'; };
+  sz.onchange = syncOr; syncOr();
+  d.querySelector('#pg-cancel').onclick = () => d.remove();
+  d.onclick = (e) => { if (e.target === d) d.remove(); };
+  d.querySelector('#pg-ok').onclick = () => {
+    let size = null;
+    if (sz.value === 'custom') size = [Math.max(20, +d.querySelector('#pg-w').value || 210) * 2.8346, Math.max(20, +d.querySelector('#pg-h').value || 297) * 2.8346];
+    else if (sz.value !== 'same') size = PAGE_SIZES[sz.value].slice();
+    if (size) { size.sort((a, b) => a - b); if (orr.value === 'l') size.reverse(); }
+    const at = d.querySelector('#pg-pos').value === 'above' ? i : i + 1;
+    d.remove(); pageOp('insert', i, { at, size });
+  };
+}
+// rotate a point / box of an annotation together with the page (dir 90 = clockwise)
+function rotateAnnot(a, W, H, dir) {
+  const f = dir > 0 ? ([x, y]) => [H - y, x] : ([x, y]) => [y, W - x];
+  if (a.points) a.points = a.points.map((p) => { const q = f(p); return [round(q[0]), round(q[1]), ...p.slice(2)]; });
+  if (a.rects) a.rects = a.rects.map(([x0, y0, x1, y1]) => { const p = f([x0, y0]), q = f([x1, y1]); return [Math.min(p[0], q[0]), Math.min(p[1], q[1]), Math.max(p[0], q[0]), Math.max(p[1], q[1])].map(round); });
+  if (a.x != null && a.y != null && !a.points) {
+    const w = a.type === 'note' ? noteSize(a) : (a.w || 0), h = a.type === 'note' ? noteSize(a) : (a.h || 0);
+    const c = f([a.x + w / 2, a.y + h / 2]); a.x = round(c[0] - w / 2); a.y = round(c[1] - h / 2);
+  }
+}
+async function pageOp(kind, i, o = {}) {
+  const D = S;
+  if (!D || D === EMPTY || !D.pages.length) return;
+  if (D.readOnly) return toast('This file is read-only');
+  if (D.editing) D.editing.commit(); clearSel(); hideCtx();
+  if (kind === 'delete') {
+    if (D.pages.length === 1) return toast("A PDF needs at least one page");
+    if (await modal(`Delete page ${i + 1}? Its notes and highlights go with it.`, [['Cancel', false], ['Delete', true, 'danger']]) !== true) return;
+  }
+  loading('Updating pages…');
+  try {
+    await D.docReady;
+    if (!D.doc) throw new Error('File not ready for editing');
+    const { degrees } = window.PDFLib; const doc = D.doc;
+    if (kind === 'extract') {
+      const P = D.pages[i]; await ensurePage(P);
+      const out = await window.PDFLib.PDFDocument.create();
+      const images = new Map(D.images); for (const a of D.annots[i]) if (a.type === 'text' && a.text) images.set('t:' + a.id, textImage(a, D));
+      const full = await buildBytes(doc, D.annots.map((l, j) => (j === i ? l : [])), images, await Promise.all(D.pages.map(async (Q) => { await ensurePage(Q); return Q.vp.transform; })));
+      const src = await window.PDFLib.PDFDocument.load(full, { ignoreEncryption: true });
+      const [pg] = await out.copyPages(src, [i]); out.addPage(pg);
+      downloadBytes(await out.save(), (D.name || 'file.pdf').replace(/\.pdf$/i, '') + ` - page ${i + 1}.pdf`);
+      return;
+    }
+    let target = i;
+    if (kind === 'rotate') {
+      const P = D.pages[i]; await ensurePage(P); const W = P.vp.width, H = P.vp.height;
+      const pg = doc.getPage(i); pg.setRotation(degrees(((pg.getRotation().angle + o.by) % 360 + 360) % 360));
+      for (const a of D.annots[i]) rotateAnnot(a, W, H, o.by);
+    } else if (kind === 'delete') {
+      doc.removePage(i); D.annots.splice(i, 1); target = Math.min(i, D.pages.length - 2);
+    } else if (kind === 'move') {
+      const pg = doc.getPage(i); doc.removePage(i); doc.insertPage(o.to, pg);
+      const [l] = D.annots.splice(i, 1); D.annots.splice(o.to, 0, l); target = o.to;
+    } else if (kind === 'insert') {
+      const ref = doc.getPage(i); const rot = ref.getRotation().angle;
+      let size = o.size; if (!size) { const { width, height } = ref.getSize(); size = [width, height]; }
+      const np = doc.insertPage(o.at, size); if (!o.size && rot) np.setRotation(degrees(rot));
+      D.annots.splice(o.at, 0, []); target = o.at;
+    } else if (kind === 'duplicate') {
+      // copy from an independent copy of the file, so the new page shares nothing with the original
+      const src = await window.PDFLib.PDFDocument.load(await doc.save(saveOpts()), { ignoreEncryption: true, updateMetadata: false });
+      const [cp] = await doc.copyPages(src, [i]); doc.insertPage(i + 1, cp);
+      D.annots.splice(i + 1, 0, JSON.parse(JSON.stringify(D.annots[i])).map((a) => ({ ...a, id: rid() }))); target = i + 1;
+    }
+    const base = await doc.save(saveOpts());
+    // reload from the saved bytes: pdf-lib keeps a stale page list after removing a page, which
+    // would put every page's notes one page off on the next save
+    D.doc = await window.PDFLib.PDFDocument.load(base, { ignoreEncryption: true, updateMetadata: false, throwOnInvalidObject: false });
+    D.undo = []; D.redo = []; updateUndo(); // older undo steps point at the old page order
+    await initPdfJs(base, true);
+    if (SB.open) renderSidebar();
+    setTimeout(() => { scrollToPage(Math.max(0, target)); $('#pageinput').value = Math.max(0, target) + 1; }, 60);
+    markDirty(); scheduleSave(600, D);
+    toast({ rotate: 'Page rotated', delete: 'Page deleted', move: 'Page moved', insert: 'Blank page added', duplicate: 'Page duplicated' }[kind]);
+  } catch (e) { console.error(e); toast('Could not change pages: ' + e.message); }
+  finally { loading(false); }
+}
+
+/* ---------- download / share / rename / upload ---------- */
+function downloadBytes(bytes, name) {
+  const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+  const a = document.createElement('a'); a.href = url; a.download = name || 'file.pdf'; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+async function currentBytes(D = S) {
+  await D.docReady; if (!D.doc) throw new Error('File not ready');
+  const images = new Map(D.images);
+  for (const list of D.annots) for (const a of list) if (a.type === 'text' && a.text) images.set('t:' + a.id, textImage(a, D));
+  const transforms = []; for (const P of D.pages) { await ensurePage(P); transforms.push(P.vp.transform); }
+  return buildBytes(D.doc, D.annots, images, transforms);
+}
+$('#btn-download').onclick = async () => {
+  if (S === EMPTY || !S.pages.length) return;
+  if (S.editing) S.editing.commit();
+  toast('Preparing download…');
+  try { downloadBytes(await currentBytes(S), S.name || 'file.pdf'); } catch (e) { toast('Download failed: ' + e.message); }
+};
+async function copyLink(url) {
+  try { await navigator.clipboard.writeText(url); return true; } catch {}
+  try { const t = document.createElement('textarea'); t.value = url; document.body.appendChild(t); t.select(); const ok = document.execCommand('copy'); t.remove(); return ok; } catch { return false; }
+}
+$('#btn-share').onclick = async () => {
+  if (S === EMPTY || DEMO) return toast(DEMO ? 'Demo file — nothing to share' : 'Open a file first');
+  const D = S; toast('Making a view-only link…');
+  try {
+    let open = false;
+    try {
+      const ps = await (await gfetch(`${API}/files/${D.fileId}/permissions?fields=permissions(type,role)&supportsAllDrives=true`)).json();
+      open = (ps.permissions || []).some((p) => p.type === 'anyone');
+    } catch {}
+    if (!open) await gfetch(`${API}/files/${D.fileId}/permissions?supportsAllDrives=true`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type: 'anyone', role: 'reader', allowFileDiscovery: false }) });
+    const m = await (await gfetch(`${API}/files/${D.fileId}?fields=webViewLink&supportsAllDrives=true`)).json();
+    const link = m.webViewLink || `https://drive.google.com/file/d/${D.fileId}/view?usp=sharing`;
+    if (await copyLink(link)) toast('Link copied — anyone with the link can view (not edit)');
+    else await modal('Copy this view-only link:\n' + link, [['OK', true]]);
+  } catch (e) {
+    const link = `https://drive.google.com/file/d/${D.fileId}/view?usp=sharing`;
+    if (await copyLink(link)) toast("Couldn't change sharing (" + e.message + '). Copied the normal link.');
+    else toast('Share failed: ' + e.message);
+  }
+};
+// click the file name to rename it (also renames it in Google Drive)
+$('#fname').onclick = () => {
+  const D = S; if (D === EMPTY || D.readOnly || $('#fname').querySelector('input')) return;
+  const el = $('#fname'); const old = D.name || '';
+  const inp = document.createElement('input'); inp.className = 'fname-in'; inp.value = old.replace(/\.pdf$/i, ''); inp.spellcheck = false;
+  el.replaceChildren(inp); inp.focus(); inp.select();
+  let done = false;
+  const finish = async (save) => {
+    if (done) return; done = true;
+    let name = inp.value.trim(); el.textContent = old;
+    if (!save || !name) return;
+    if (/\.pdf$/i.test(old) && !/\.pdf$/i.test(name)) name += '.pdf';
+    if (name === old) return;
+    el.textContent = name; D.name = name; renderTabs(); saveTabs(); document.title = name + ' — FocusPDF';
+    if (DEMO) return;
+    try { await gfetch(`${API}/files/${D.fileId}?supportsAllDrives=true&fields=name`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) }); toast('Renamed in Google Drive'); }
+    catch (e) { D.name = old; el.textContent = old; renderTabs(); saveTabs(); toast('Rename failed: ' + e.message); }
+  };
+  inp.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); finish(true); } else if (e.key === 'Escape') { e.preventDefault(); finish(false); } };
+  inp.onblur = () => finish(true);
+};
+// upload PDFs from this device into Google Drive (current folder in "My Drive", else My Drive) and open them
+async function uploadNewFile(file, parent) {
+  const t = await getToken();
+  const init = await fetch(`${UP}/files?uploadType=resumable&supportsAllDrives=true&fields=id,name`, {
+    method: 'POST', headers: { Authorization: 'Bearer ' + t, 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': file.type || 'application/pdf' },
+    body: JSON.stringify({ name: file.name, ...(parent ? { parents: [parent] } : {}) }),
+  });
+  if (!init.ok) throw new Error('upload ' + init.status);
+  const loc = init.headers.get('Location');
+  return new Promise((res, rej) => {
+    const x = new XMLHttpRequest(); x.open('PUT', loc);
+    x.upload.onprogress = (e) => { if (e.lengthComputable) toast(`Uploading ${file.name} — ${Math.round(e.loaded / e.total * 100)}%`); };
+    x.onload = () => (x.status >= 200 && x.status < 300 ? res(JSON.parse(x.responseText)) : rej(new Error('upload ' + x.status)));
+    x.onerror = () => rej(new Error('network')); x.send(file);
+  });
+}
+$('#btn-upload').onclick = () => $('#upload-input').click();
+$('#upload-input').onchange = async (e) => {
+  const files = [...e.target.files].filter((f) => /pdf/i.test(f.type) || /\.pdf$/i.test(f.name)); e.target.value = '';
+  if (!files.length) return toast('Pick a PDF file');
+  const parent = B.tab === 'drive' ? B.folderStack[B.folderStack.length - 1].id : 'root';
+  let last = null;
+  for (const f of files) { try { last = await uploadNewFile(f, parent); toast(`Uploaded ${f.name}`); } catch (err) { toast(`Upload failed: ${f.name} (${err.message})`); } }
+  if (last) location.hash = '#/f/' + last.id;
+};
 
 /* ============================== Demo / boot ============================== */
 async function openDemo() {
