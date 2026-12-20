@@ -1,6 +1,6 @@
 import * as pdfjsLib from 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.min.mjs';
-import { CONFIG } from './config.js?v=26';
-import { hasMarker, openDoc, buildBytes, saveOpts, shapeGeom, hlBand, ulLine } from './pdfio.js?v=26';
+import { CONFIG } from './config.js?v=27';
+import { hasMarker, openDoc, buildBytes, saveOpts, shapeGeom, hlBand, ulLine } from './pdfio.js?v=27';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.worker.min.mjs';
 const DEMO = location.hash.startsWith('#demo');
@@ -566,7 +566,7 @@ function refitVisible() {
   const prev = S;
   for (const d of (SPLIT && SPLIT.includes(S) ? SPLIT : [S])) {
     if (d === EMPTY || !d.fit || !d.pages.length || d.lastWidth === d.el.clientWidth || !d.el.clientWidth) continue;
-    S = d; try { setScale(Math.min(1.5, fitScale(d.pages[currentPage()].w)), true); } finally { S = prev; }
+    S = d; try { setScale(d.fit === 'w' ? fitWidthScale() : Math.min(1.5, fitScale(d.pages[currentPage()].w)), true); } finally { S = prev; }
   }
   updateZoomLabel();
 }
@@ -730,7 +730,7 @@ document.addEventListener('scroll', (e) => { if (S && S.el && e.target === S.el)
 document.addEventListener('visibilitychange', () => { if (document.hidden && S && S.pages && S.pages.length && !$('#viewer').classList.contains('hidden')) savePos(); });
 function savePos() {
   if (!S.fileId || !S.pages.length) return;
-  localStorage.setItem('fp_pos_' + S.fileId, JSON.stringify({ page: currentPage(), scale: S.fit ? 0 : S.scale, frac: pageFrac() }));
+  localStorage.setItem('fp_pos_' + S.fileId, JSON.stringify({ page: currentPage(), scale: S.fit ? 0 : S.scale, frac: pageFrac(), ...(S.fit === 'w' ? { fw: 1 } : {}) }));
 }
 
 /* ---------- pdf.js pages ---------- */
@@ -747,7 +747,9 @@ async function initPdfJs(data, keepPos) {
   const first = await S.pdf.getPage(1);
   const vp1 = first.getViewport({ scale: 1 });
   const saved = !keepPos && JSON.parse(localStorage.getItem('fp_pos_' + S.fileId) || 'null');
-  if (saved && saved.scale) { S.fit = false; S.scale = saved.scale; } else if (!keepPos) { S.fit = true; S.scale = Math.min(1.5, fitScale(vp1.width)); }
+  if (saved && saved.scale) { S.fit = false; S.scale = saved.scale; }
+  else if (saved && saved.fw) { S.fit = 'w'; S.scale = Math.max(0.3, Math.min(6, (S.el.clientWidth - 2) / vp1.width)); }
+  else if (!keepPos) { S.fit = true; S.scale = Math.min(1.5, fitScale(vp1.width)); }
   S.observer = new IntersectionObserver(onIntersect, { root: S.el, rootMargin: '150% 0px' });
   for (let i = 0; i < n; i++) {
     const P = { i, D, pdf: S.pdf, page: null, vp: i === 0 ? vp1 : null, w: vp1.width, h: vp1.height, rendered: false, rendering: null, visible: false };
@@ -781,6 +783,12 @@ async function initPdfJs(data, keepPos) {
   if (target) requestAnimationFrame(() => scrollToPage(target, saved ? saved.frac : 0));
 }
 function fitScale(w) { const avail = S.el.clientWidth - 32; return Math.max(0.3, Math.min(2.2, avail / w)); }
+// "Fit width" button: widest page touches both edges of the pane — biggest zoom with no sideways scrolling.
+function fitWidthScale() {
+  const w = Math.max(...S.pages.map((p) => p.w || 0)) || 600;
+  return Math.max(0.3, Math.min(6, (S.el.clientWidth - 2) / w));
+}
+function fitWidth() { if (!S.pages || !S.pages.length) return; S.fit = 'w'; setScale(fitWidthScale(), true); S.lastWidth = S.el.clientWidth; updateZoomLabel(); savePos && savePos(); }
 function sizePage(P, sc = S.scale) { P.el.style.width = Math.round(P.w * sc) + 'px'; P.el.style.height = Math.round(P.h * sc) + 'px'; }
 function onIntersect(entries) {
   for (const e of entries) {
@@ -1011,6 +1019,7 @@ function setScale(s, keepFit) {
 function updateZoomLabel() { $('#zoomval').textContent = Math.round(S.scale * 100) + '%'; }
 $('#btn-zin').onclick = () => setScale(S.scale * 1.15);
 $('#btn-zout').onclick = () => setScale(S.scale / 1.15);
+$('#btn-fitw').onclick = fitWidth;
 $('#zoomval').onclick = () => { if (S.pages.length) { S.fit = true; setScale(fitScale(S.pages[currentPage()].w), true); } };
 window.addEventListener('resize', () => { if (!$('#viewer').classList.contains('hidden')) refitVisible(); });
 $('#pages').addEventListener('wheel', (e) => {
@@ -3116,3 +3125,43 @@ function endPinch() {
 }
 pagesEl.addEventListener('touchend', (e) => { if (PINCH && e.touches.length < 2) endPinch(); });
 pagesEl.addEventListener('touchcancel', () => endPinch());
+
+
+// ---------- Keep every device on the latest version (an old page never syncs) ----------
+// Every 2 minutes and when the page comes back into view, compare our version with the one on GitHub.
+// When newer: if nothing is unsaved and nothing is being typed, push sync state and reload
+// (through the app.html launcher, which reloads itself), otherwise wait and try again.
+const APP_V = +((import.meta.url.match(/[?&]v=(\d+)/) || [])[1] || 0);
+const SITE = 'https://aboodananabood55-sketch.github.io/focuspdf/';
+let NEW_V = 0;
+async function checkUpdate() {
+  if (DEMO || !APP_V) return;
+  try {
+    const html = await (await fetch(SITE + 'index.html?r=' + Date.now(), { cache: 'no-store' })).text();
+    const v = +((html.match(/app\.js\?v=(\d+)/) || [])[1] || 0);
+    if (v > APP_V) { NEW_V = v; applyUpdate(); }
+  } catch {}
+}
+function busyHere() {
+  return DOCS.some((d) => d.dirty || d.saving || d.loading) || (S && S.editing) || !$('#note-pop').classList.contains('hidden')
+    || (document.activeElement && /INPUT|TEXTAREA/.test(document.activeElement.tagName));
+}
+function applyUpdate() {
+  if (!NEW_V) return;
+  if (busyHere()) { setTimeout(applyUpdate, 20000); return; }
+  try { syncPush(); } catch {}
+  setTimeout(() => {
+    if (busyHere()) { setTimeout(applyUpdate, 20000); return; }
+    if (window.top !== window) { try { window.top.postMessage({ focuspdf: 'reload', v: NEW_V }, '*'); } catch {} }
+    else { location.reload(); return; }
+    // opened without the app.html launcher: Google only lets a tap reload it
+    setTimeout(() => { if (!$('#upd-bar')) { const b = document.createElement('button'); b.id = 'upd-bar'; b.textContent = 'FocusPDF was updated — tap to reload'; b.onclick = () => { try { window.top.location.href = SITE + 'app.html'; } catch { location.reload(); } }; document.body.appendChild(b); } }, 4000);
+  }, 1500);
+}
+if (!DEMO) {
+  setInterval(checkUpdate, 120000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(); });
+  setTimeout(checkUpdate, 15000);
+  // tell the launcher we are alive (it offers a fallback link if the app never starts)
+  if (window.top !== window) { try { window.top.postMessage({ focuspdf: 'alive', v: APP_V }, '*'); } catch {} }
+}

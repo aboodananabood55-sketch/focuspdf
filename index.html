@@ -1,15 +1,20 @@
 <!DOCTYPE html>
 <html lang="en" dir="ltr">
 <head>
+<script>
+  // Opened directly on GitHub (no sync there)? Go to the launcher that syncs between devices.
+  // Kept: Drive "Open with" (?state=…), test pages (#demo), and ?direct to stay here on purpose.
+  if (!window.FOCUSPDF_HOST && window.top === window && !/[?&](state|direct)=?/.test(location.search) && !location.hash.startsWith('#demo')) location.replace('app.html');
+</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>FocusPDF</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%232563eb'/%3E%3Cpath d='M18 14h20l10 10v26H18z' fill='white'/%3E%3Cpath d='M23 40l14-14 4 4-14 14h-4z' fill='%23facc15'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="style.css?v=26">
+<link rel="stylesheet" href="style.css?v=27">
 <script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/pako@2.1.0/dist/pako.min.js"></script>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
-<script type="module" src="app.js?v=26"></script>
+<script type="module" src="app.js?v=27"></script>
 </head>
 <body>
 
@@ -104,6 +109,7 @@
       <button class="icon-btn" id="btn-zout" title="Zoom out"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
       <button class="zoomval" id="zoomval" title="Fit width"></button>
       <button class="icon-btn" id="btn-zin" title="Zoom in"><svg viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button>
+      <button class="icon-btn" id="btn-fitw" title="Fit width — page edge to edge, no sideways scrolling"><svg viewBox="0 0 24 24"><path d="M4 5v14M20 5v14"/><path d="M7 12h10"/><path d="M10 9l-3 3 3 3M14 9l3 3-3 3"/></svg></button>
       <div class="pageno"><input id="pageinput" inputmode="numeric"><span id="pagecount"></span></div>
       <button class="icon-btn" id="btn-full" title="Full-screen reading (F)"><svg viewBox="0 0 24 24"><path d="M4 9V4h5"/><path d="M20 9V4h-5"/><path d="M4 15v5h5"/><path d="M20 15v5h-5"/></svg></button>
     </div>

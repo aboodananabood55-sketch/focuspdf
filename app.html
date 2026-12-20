@@ -14,5 +14,18 @@
 <body>
 <iframe src="https://script.google.com/macros/s/AKfycbxOLX9xpm9TbCug7gGz55BtAGBXzosyOcWYON3FMFxm39YVihvS4mZiXasqDYym0ntG/exec"
   allow="clipboard-read; clipboard-write; fullscreen; autoplay"></iframe>
+<div id="fallback" style="display:none;position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#2a2c31;color:#eee;font:14px system-ui;padding:10px 14px;border-radius:10px;box-shadow:0 6px 20px rgba(0,0,0,.4);z-index:9">
+  FocusPDF isn't loading here? <a href="index.html?direct=1" style="color:#8ab4ff">Open it without sync</a>
+</div>
+<script>
+  // The app inside asks us to reload when a newer version is out (it only asks when nothing is unsaved).
+  var alive = false;
+  addEventListener('message', function (e) {
+    if (!/\.googleusercontent\.com$|^https:\/\/script\.google\.com$/.test(e.origin) || !e.data || !e.data.focuspdf) return;
+    if (e.data.focuspdf === 'alive') { alive = true; document.getElementById('fallback').style.display = 'none'; }
+    if (e.data.focuspdf === 'reload') location.reload();
+  });
+  setTimeout(function () { if (!alive) document.getElementById('fallback').style.display = 'block'; }, 30000);
+</script>
 </body>
 </html>
