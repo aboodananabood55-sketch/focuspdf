@@ -269,6 +269,20 @@ function makeAnnot(ctx, a, T, images, created) {
       dict.Contents = str(a.text || '');
       dict.DA = L().PDFString.of('/Helv 12 Tf 0 g');
     } else dict.Name = 'FocusImage';
+  } else if (a.type === 'revisit') {
+    // "Revisit later" marker: a dashed amber (green when understood) frame — also visible in other PDF viewers
+    if (!a.rects || !a.rects.length) return null;
+    const [r, g, b] = a.done ? [0.13, 0.6, 0.33] : [0.96, 0.62, 0.04];
+    const all = [];
+    let s = `q ${f(r)} ${f(g)} ${f(b)} RG 1.2 w [4 3] 0 d`;
+    for (const [x0, y0, x1, y1] of a.rects) {
+      const pts = [P(x0 - 2, y0 - 2), P(x1 + 2, y0 - 2), P(x1 + 2, y1 + 2), P(x0 - 2, y1 + 2)];
+      all.push(...pts);
+      s += ` ${f(pts[0][0])} ${f(pts[0][1])} m ${f(pts[1][0])} ${f(pts[1][1])} l ${f(pts[2][0])} ${f(pts[2][1])} l ${f(pts[3][0])} ${f(pts[3][1])} l h S`;
+    }
+    content = s + ' Q';
+    bbox = bboxOf(all, 1);
+    dict = { ...common, Subtype: 'Square', C: [r, g, b], BS: { W: 1.2, S: 'D', D: [4, 3] }, Contents: str('Revisit later' + (a.note ? ': ' + a.note : '')) };
   } else if (a.type === 'note') {
     const S = a.s || 22;
     const c = [P(a.x, a.y), P(a.x + S, a.y), P(a.x, a.y + S), P(a.x + S, a.y + S)];

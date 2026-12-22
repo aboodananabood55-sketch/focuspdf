@@ -1,6 +1,6 @@
 import * as pdfjsLib from 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.min.mjs';
-import { CONFIG } from './config.js?v=30';
-import { hasMarker, openDoc, buildBytes, saveOpts, shapeGeom, hlBand, ulLine } from './pdfio.js?v=30';
+import { CONFIG } from './config.js?v=31';
+import { hasMarker, openDoc, buildBytes, saveOpts, shapeGeom, hlBand, ulLine } from './pdfio.js?v=31';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.4.168/build/pdf.worker.min.mjs';
 const DEMO = location.hash.startsWith('#demo');
@@ -10,7 +10,7 @@ const UP = 'https://www.googleapis.com/upload/drive/v3';
 const rid = () => Math.random().toString(36).slice(2, 10);
 
 /* ============================== UI helpers ============================== */
-function show(id) { document.body.classList.toggle('has-tabs', id !== 'login'); for (const s of ['login', 'browser', 'viewer']) $('#' + s).classList.toggle('hidden', s !== id); }
+function show(id) { document.body.classList.toggle('has-tabs', id !== 'login'); for (const s of ['login', 'browser', 'viewer']) $('#' + s).classList.toggle('hidden', s !== id); document.body.dataset.screen = id; if (typeof rvPlace === 'function') rvPlace(); }
 let toastT;
 function toast(msg, ms = 2600) { const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.add('hidden'), ms); }
 function modal(text, buttons) {
@@ -48,7 +48,7 @@ function hostToken() {
 /* ============================== Cross-device sync (Apps Script link only) ==============================
    Open tabs, active tab, reading position per file, bookmarks and display settings are mirrored to the
    user's own Apps Script UserProperties, so the laptop, phone and tablet continue where the last one stopped. */
-const SYNC_RE = /^fp_(tabs|activeTab|pos_[\w-]+|bm_[\w-]+|theme|warm|tr_src|tr_tl|style|web_tab|colors)$/;
+const SYNC_RE = /^fp_(tabs|activeTab|pos_[\w-]+|bm_[\w-]+|rv_[\w-]+|theme|warm|tr_src|tr_tl|style|web_tab|colors)$/;
 const SY = { ts: {}, dirty: {}, timer: 0, applying: false, lastPull: 0, pulling: null, lastUser: Date.now(), dev: '' };
 const LS_SET = Storage.prototype.setItem, LS_REM = Storage.prototype.removeItem;
 if (HOSTED) {
@@ -112,6 +112,7 @@ async function syncFromOtherDevice(why) {
   syncPush();
   const ch = await syncPull();
   const other = Object.values(ch).some((it) => it.d !== SY.dev);
+  if (Object.keys(ch).some((k) => k.startsWith('fp_rv_'))) rvRefresh();
   // display settings
   if (ch.fp_theme || ch.fp_warm) { PREF.theme = localStorage.getItem('fp_theme') || 'system'; PREF.warm = +(localStorage.getItem('fp_warm') || 0); applyTheme(); }
   // tabs
@@ -238,6 +239,7 @@ async function route() {
     if (HOSTED && !route.synced) {
       loading('Syncing with your other devices…');
       const ch = await syncPull(4000); route.synced = true; loading(false);
+      rvRefresh();
       if (ch.fp_theme || ch.fp_warm) { PREF.theme = localStorage.getItem('fp_theme') || 'system'; PREF.warm = +(localStorage.getItem('fp_warm') || 0); applyTheme(); }
     }
     restoreTabs();
@@ -635,6 +637,7 @@ async function loadDoc(D) {
       await loadBytes(bytes, tok);
     }
     D.loaded = true;
+    Promise.resolve(D.docReady).then(() => { if (!D.closed && tok === D.loadToken) { rvSyncDoc(D); rvAfterLoad(D); } }).catch(() => {});
   } catch (e) {
     if (tok !== D.loadToken) return;
     D.loading = false; loading(false);
@@ -1130,6 +1133,7 @@ function renderNotes(P) {
   if (!P.rendered && !P.visible) return;
   const D = P.D; const sc = D.scale;
   for (const a of D.annots[P.i] || []) {
+    if (a.type === 'revisit') { rvRender(P, a, sc); continue; }
     if (a.type !== 'note') continue;
     const d = document.createElement('div'); d.className = 'note'; d.dataset.id = a.id;
     const sz = Math.max(5, noteSize(a) * sc);   // scales with zoom, like the text
@@ -1314,7 +1318,7 @@ function bbox(a) {
     for (const [x, y] of a.points) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
     const p = a.width / 2; return [x0 - p, y0 - p, x1 + p, y1 + p];
   }
-  if (a.type === 'hlr' || a.type === 'ul') { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const r of a.rects) { x0 = Math.min(x0, r[0]); y0 = Math.min(y0, r[1]); x1 = Math.max(x1, r[2]); y1 = Math.max(y1, r[3]); } return [x0, y0, x1, y1]; }
+  if (a.rects) { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const r of a.rects) { x0 = Math.min(x0, r[0]); y0 = Math.min(y0, r[1]); x1 = Math.max(x1, r[2]); y1 = Math.max(y1, r[3]); } return [x0, y0, x1, y1]; }
   if (a.type === 'note') return [a.x, a.y, a.x + noteSize(a), a.y + noteSize(a)];
   if (a.type === 'shape') {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -1345,7 +1349,7 @@ function hit(a, x, y, tol) {
 }
 function hitTest(pi, x, y, tol, types) {
   const list = S.annots[pi] || [];
-  for (let i = list.length - 1; i >= 0; i--) { const a = list[i]; if (a.type === 'note') continue; if (types && !types.includes(a.type)) continue; if (hit(a, x, y, tol)) return a; }
+  for (let i = list.length - 1; i >= 0; i--) { const a = list[i]; if (a.type === 'note' || a.type === 'revisit') continue; if (types && !types.includes(a.type)) continue; if (hit(a, x, y, tol)) return a; }
   return null;
 }
 function translate(a, dx, dy) {
@@ -1623,6 +1627,7 @@ pagesEl.addEventListener('contextmenu', (e) => {
     items.push({ icon: ICON.translate, label: 'Translate & define', run: () => { const an = selectionAnchor(); if (an) openTranslate(an); } });
     items.push({ icon: ICON.speak, label: 'Read aloud', run: () => { const t = getSelection().toString().replace(/\s+/g, ' ').trim(); if (t) speak(t); } });
     items.push({ icon: ICON.search, label: 'Search', run: () => { const t = getSelection().toString().replace(/\s+/g, ' ').trim(); if (t) openWeb(t); } });
+    if (!ro) items.push({ icon: RV_FLAG, label: 'Revisit later', run: () => rvFromSelection() });
     items.push('-');
   }
   // an annotation under the cursor
@@ -1642,6 +1647,7 @@ pagesEl.addEventListener('contextmenu', (e) => {
   }
   if (typeof setTool === 'function' && document.querySelector('.tool[data-tool="snip"]')) items.push({ icon: ICON.snip, label: 'Snip area as image', key: 'S', run: () => setTool('snip') });
   items.push({ icon: ICON.image, label: 'Copy page as image', run: () => copyPageImage(P.i) });
+  if (!ro) items.push({ icon: RV_FLAG, label: 'Revisit this page later', run: () => rvAddPage(P.i) });
   items.push({ icon: ICON.bm, label: getBookmarks().includes(P.i) ? 'Remove bookmark' : 'Bookmark this page', key: 'B', run: () => { scrollToPage(P.i, Math.max(0, (S.el.scrollTop - P.el.offsetTop) / P.el.offsetHeight)); toggleBookmark(); } });
   showCtx(e.clientX, e.clientY, items);
 });
@@ -1755,6 +1761,7 @@ function startSnip(e, P, x, y) {
     if ((r[2] - r[0]) * S.scale < 6 || (r[3] - r[1]) * S.scale < 6) return;
     copyRegion(P, r);
     setTool(prevTool);
+    if (!S.readOnly) setTimeout(() => showCtx(ev.clientX + 6, ev.clientY + 6, [{ icon: RV_FLAG, label: 'Revisit this area later', run: () => rvAddArea(P, r) }]), 0);
   };
   pagesEl.addEventListener('pointermove', mv); pagesEl.addEventListener('pointerup', up); pagesEl.addEventListener('pointercancel', up);
 }
@@ -1857,6 +1864,7 @@ $('#selmenu').addEventListener('click', (e) => {
   }
   if (act === 'translate') { const an = selectionAnchor(); hideSelMenu(); if (an) openTranslate(an); return; }
   if (act === 'speak') { const t = getSelection().toString().replace(/\s+/g, ' ').trim(); hideSelMenu(); if (t) speak(t); return; }
+  if (act === 'revisit') { rvFromSelection(); return; }
   if (act === 'hl') annotateSelection('hlr');
   else if (act === 'ul') annotateSelection('ul');
   else if (act === 'note') {
@@ -2283,7 +2291,7 @@ $('#sb-close').onclick = () => { SB.open = false; persistSB(); renderSidebar(); 
 document.querySelectorAll('#sidebar [data-sbtab]').forEach((b) => b.onclick = () => { SB.tab = b.dataset.sbtab; persistSB(); renderSidebar(); });
 
 /* ---------- Notes panel: every annotation of the file, grouped by page ---------- */
-const TYPE_LABEL = { hlr: 'Highlight', hl: 'Highlight (drawn)', ul: 'Underline', ink: 'Pen', text: 'Text', note: 'Note', img: 'Image' };
+const TYPE_LABEL = { hlr: 'Highlight', hl: 'Highlight (drawn)', ul: 'Underline', ink: 'Pen', text: 'Text', note: 'Note', img: 'Image', revisit: 'Revisit later' };
 const SHAPE_LABEL = { arrow: 'Arrow', rect: 'Rectangle', ellipse: 'Ellipse' };
 function annotLabel(a) { return a.type === 'shape' ? SHAPE_LABEL[a.kind] || 'Shape' : TYPE_LABEL[a.type] || a.type; }
 // Text under a highlight/underline, taken from the page's own text.
@@ -2349,12 +2357,13 @@ async function renderNotesPanel() {
     if (pi !== lastPi) { const h = document.createElement('div'); h.className = 'ann-page'; h.textContent = 'Page ' + (pi + 1); wrap.appendChild(h); lastPi = pi; }
     const row = document.createElement('div'); row.className = 'ann-row'; row.dataset.id = a.id;
     const chip = document.createElement('span'); chip.className = 'ann-chip';
-    chip.style.background = a.type === 'note' ? '#ffd133' : a.type === 'img' ? 'linear-gradient(135deg,#7cc6ff,#7ee081)' : (a.color || '#999');
+    chip.style.background = a.type === 'revisit' ? (a.done ? '#22a05a' : '#f59e0b') : a.type === 'note' ? '#ffd133' : a.type === 'img' ? 'linear-gradient(135deg,#7cc6ff,#7ee081)' : (a.color || '#999');
     if (a.type === 'ul') chip.classList.add('ul');
     const main = document.createElement('div'); main.className = 'ann-main';
     const ty = document.createElement('div'); ty.className = 'ann-type'; ty.textContent = annotLabel(a);
     const tx = document.createElement('div'); tx.className = 'ann-text';
     if (a.type === 'note' || a.type === 'text') tx.textContent = a.text || (a.type === 'note' ? '(empty note)' : '');
+    else if (a.type === 'revisit') tx.textContent = (a.done ? '✓ ' : '') + (a.note || (a.snip ? '“' + a.snip + '”' : ''));
     else if (a.type === 'hlr' || a.type === 'ul') { tx.textContent = '…'; annotText(D, pi, a).then((t) => { tx.textContent = t ? '“' + t + '”' : ''; }).catch(() => { tx.textContent = ''; }); }
     if (!tx.textContent && a.type !== 'hlr' && a.type !== 'ul') tx.remove();
     main.append(ty, tx); row.append(chip, main);
@@ -2372,6 +2381,7 @@ function goToAnnot(D, pi, a) {
   if (x < S.el.scrollLeft || x > S.el.scrollLeft + S.el.clientWidth - 40) S.el.scrollLeft = Math.max(0, x - 60);
   if (S.tool !== 'pointer') setTool('pointer');
   if (a.type === 'note') { clearSel(); requestAnimationFrame(() => openNote(P, a)); return; }
+  if (a.type === 'revisit') { clearSel(); rvPulse(a); return; }
   select(pi, a);
   document.querySelectorAll('.ann-row.on').forEach((r) => r.classList.remove('on'));
   const row = document.querySelector(`.ann-row[data-id="${a.id}"]`); if (row) row.classList.add('on');
@@ -2786,7 +2796,7 @@ function markDirty() {
   const D = S;
   if (D.readOnly || D === EMPTY) return;
   D.dirty = true; D.dirtyAt = Date.now();
-  refreshNotesPanel();
+  refreshNotesPanel(); rvSched(D);
   if (!D.saving) setStatus('dirty', null, D);
   scheduleSave(Math.min(20000, Math.max(1500, D.lastSaveMs * 1.2)), D);
 }
@@ -2895,6 +2905,7 @@ function pageMenu(i, x, y) {
   const n = S.pages.length;
   showCtx(x, y, [
     { icon: PG_ICON.img, label: 'Copy page as image', run: () => copyPageImage(i) },
+    ...(S.readOnly ? [] : [{ icon: RV_FLAG, label: 'Revisit this page later', run: () => rvAddPage(i) }]),
     '-',
     { icon: PG_ICON.rotR, label: 'Rotate right', run: () => pageOp('rotate', i, { by: 90 }) },
     { icon: PG_ICON.rotL, label: 'Rotate left', run: () => pageOp('rotate', i, { by: -90 }) },
@@ -3098,6 +3109,320 @@ $('#upload-input').onchange = async (e) => {
   if (last) location.hash = '#/f/' + last.id;
 };
 
+/* ============================== Revisit later ==============================
+   Mark a passage, an area or a whole page you could not understand yet, with an optional note.
+   Markers live in the PDF itself (type 'revisit', saved via /FBData like every annotation) and a
+   small index per file (fp_rv_<fileId>) is kept in localStorage — mirrored to the other devices by
+   the sync — so the ⚑ panel lists every marker of every file, even files that are not open. */
+const RV_FLAG = '<svg viewBox="0 0 24 24"><path d="M5 21V4"/><path d="M5 4h12l-2.5 4.5L17 13H5"/></svg>';
+const RV = { open: localStorage.getItem('fp_rvopen') === '1', tab: 'todo', timers: new Map(), pending: null, poll: 0 };
+const rvKey = (id) => 'fp_rv_' + id;
+function rvDate(t) { if (!t) return ''; const d = new Date(t); return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' }); }
+
+/* ---------- creating ---------- */
+function rvSelByPage(sel) {
+  const range = sel.getRangeAt(0);
+  const rects = [...range.getClientRects()].filter((r) => r.width > 0.5 && r.height > 0.5);
+  const byPage = new Map(); if (!rects.length) return byPage;
+  const hs = rects.map((r) => r.height).sort((a, b) => a - b); const med = hs[hs.length >> 1];
+  for (const r of rects) {
+    if (r.height > med * 2.5) continue;
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    const P = S.pages.find((p) => { if (!p.rendered) return false; const b = p.el.getBoundingClientRect(); return cx >= b.left && cx <= b.right && cy >= b.top && cy <= b.bottom; });
+    if (!P) continue;
+    const b = P.el.getBoundingClientRect(), k = S.scale;
+    if (!byPage.has(P.i)) byPage.set(P.i, []);
+    byPage.get(P.i).push([(r.left - b.left) / k, (r.top - b.top) / k, (r.right - b.left) / k, (r.bottom - b.top) / k]);
+  }
+  return byPage;
+}
+function rvCanAdd() {
+  if (!S || S === EMPTY || !S.pages.length) return false;
+  if (S.readOnly) { toast('This file is read-only, so marks cannot be saved'); return false; }
+  return true;
+}
+function rvNew(kind, rects, snip) { return { id: rid(), type: 'revisit', kind, rects: rects.map((r) => r.map(round)), snip: (snip || '').slice(0, 160), note: '', created: Date.now() }; }
+function rvFromSelection() {
+  hideSelMenu(); hideCtx();
+  const sel = getSelection(); if (!sel || sel.isCollapsed || !sel.rangeCount) return;
+  if (!rvCanAdd()) return;
+  const text = sel.toString().replace(/\s+/g, ' ').trim();
+  const byPage = rvSelByPage(sel);
+  sel.removeAllRanges();
+  if (!byPage.size) return;
+  pushUndo();
+  let first = null;
+  for (const [pi, list] of byPage) { const a = rvNew('text', mergeRects(list), text); S.annots[pi].push(a); redraw(pi); if (!first) first = { pi, a }; }
+  markDirty();
+  rvEdit(first.pi, first.a, true);
+}
+function rvAddArea(P, r) {
+  if (!rvCanAdd() || !S.pages.includes(P)) return;
+  const a = rvNew('area', [r], '');
+  pushUndo(); S.annots[P.i].push(a); redraw(P.i); markDirty();
+  const D = S;
+  annotText(D, P.i, { rects: [[0, r[1], P.w, r[3]]] }).then((t) => { if (t && !a.snip) { a.snip = t.slice(0, 160); rvSched(D); } }).catch(() => {});
+  rvEdit(P.i, a, true);
+}
+async function rvAddPage(i) {
+  if (!rvCanAdd()) return;
+  hideCtx();
+  const P = S.pages[i]; if (!P) return;
+  const D = S;
+  const a = rvNew('page', [[0, 0, P.w, P.h]], '');
+  pushUndo(); S.annots[i].push(a); redraw(i); markDirty();
+  pageText(D, i).then((tx) => { const raw = tx.items.map((x) => x.it.str).join(' ').replace(/\s+/g, ' ').trim(); if (raw && !a.snip) { a.snip = raw.slice(0, 160); rvSched(D); } }).catch(() => {});
+  const pr = P.el.getBoundingClientRect(), vr = S.el.getBoundingClientRect();
+  if (pr.bottom < vr.top + 40 || pr.top > vr.bottom - 40) scrollToPage(i);
+  rvEdit(i, a, true);
+}
+
+/* ---------- on the page ---------- */
+function rvRender(P, a, sc) {
+  const page = a.kind === 'page';
+  const box = document.createElement('div'); box.className = 'rv-box' + (a.done ? ' done' : '') + (page ? ' page' : ''); box.dataset.rv = a.id;
+  if (page) Object.assign(box.style, { left: '3px', top: '3px', right: '3px', bottom: '3px' });
+  else { const [x0, y0, x1, y1] = bbox(a); Object.assign(box.style, { left: (x0 * sc - 3) + 'px', top: (y0 * sc - 3) + 'px', width: ((x1 - x0) * sc + 6) + 'px', height: ((y1 - y0) * sc + 6) + 'px' }); }
+  const flag = document.createElement('button'); flag.className = 'rv-flag'; flag.innerHTML = RV_FLAG;
+  flag.title = a.note ? 'Revisit later: ' + a.note : 'Revisit later (click for options)';
+  flag.addEventListener('pointerdown', (e) => { e.stopPropagation(); e.preventDefault(); });
+  flag.addEventListener('click', (e) => { e.stopPropagation(); rvPop(P, a); });
+  flag.addEventListener('contextmenu', (e) => { e.stopPropagation(); e.preventDefault(); rvPop(P, a); });
+  box.appendChild(flag);
+  P.notes.appendChild(box);
+}
+function rvFind(D, id) { for (let pi = 0; pi < D.annots.length; pi++) { const a = (D.annots[pi] || []).find((x) => x.id === id && x.type === 'revisit'); if (a) return { pi, a }; } return null; }
+function rvPulse(a, tries = 0) {
+  const el = document.querySelector(`.rv-box[data-rv="${a.id}"]`);
+  if (!el) { if (tries < 20) setTimeout(() => rvPulse(a, tries + 1), 120); return; }
+  el.classList.remove('pulse'); void el.offsetWidth; el.classList.add('pulse');
+  setTimeout(() => el.classList.remove('pulse'), 2600);
+}
+function rvClosePop() { document.querySelectorAll('.rv-pop:not(.rv-edit)').forEach((p) => p.remove()); }
+function rvPlacePop(pop, P, a) {
+  document.body.appendChild(pop);
+  const r = P.el.getBoundingClientRect(), sc = S.scale;
+  const [x0, y0, x1, y1] = a.kind === 'page' ? [0, 0, P.w, 0] : bbox(a);
+  const w = pop.offsetWidth, h = pop.offsetHeight;
+  let x = r.left + x1 * sc - w + 12, y = r.top + y0 * sc + 14;
+  if (a.kind !== 'page' && r.top + y1 * sc + h + 12 < innerHeight) y = r.top + y1 * sc + 8;
+  if (a.kind === 'page') { x = r.right - w - 10; y = Math.max(r.top, 50) + 30; }
+  x = Math.max(8, Math.min(x, innerWidth - w - 8)); y = Math.max(44, Math.min(y, innerHeight - h - 8));
+  Object.assign(pop.style, { left: x + 'px', top: y + 'px' });
+}
+function rvPop(P, a) {
+  rvClosePop(); closeNote(); hideCtx();
+  const pi = P.i;
+  const pop = document.createElement('div'); pop.className = 'rv-pop';
+  const head = document.createElement('div'); head.className = 'rv-pop-h';
+  head.innerHTML = `<span class="rv-ic${a.done ? ' done' : ''}">${RV_FLAG}</span><b>${a.done ? 'Understood' : 'Revisit later'}</b><span class="rv-meta">Page ${pi + 1}${a.created ? ' · ' + rvDate(a.created) : ''}</span>`;
+  pop.appendChild(head);
+  const note = document.createElement('div'); note.className = 'rv-pop-note' + (a.note ? '' : ' empty'); note.textContent = a.note || 'No note';
+  pop.appendChild(note);
+  if (a.snip) { const sn = document.createElement('div'); sn.className = 'rv-pop-snip'; sn.textContent = '“' + a.snip + (a.snip.length >= 160 ? '…' : '') + '”'; pop.appendChild(sn); }
+  const acts = document.createElement('div'); acts.className = 'rv-pop-acts';
+  const b = (label, cls, fn) => { const x = document.createElement('button'); x.className = 'btn small ' + cls; x.textContent = label; x.onclick = (e) => { e.stopPropagation(); rvClosePop(); fn(); }; acts.appendChild(x); return x; };
+  if (!S.readOnly) {
+    b('Delete', 'danger', () => rvDelete(pi, a));
+    b(a.note ? 'Edit note' : 'Add note', '', () => rvEdit(pi, a, false));
+    b(a.done ? 'Not yet' : '✓ Understood', 'primary', () => rvSetDone(pi, a, !a.done));
+  } else b('Close', '', () => {});
+  pop.appendChild(acts);
+  pop.addEventListener('pointerdown', (e) => e.stopPropagation());
+  rvPlacePop(pop, P, a);
+}
+function rvEdit(pi, a, isNew) {
+  rvClosePop(); closeNote(); if (RV.editDone) RV.editDone(true);
+  const P = S.pages[pi]; if (!P) return;
+  const pop = document.createElement('div'); pop.className = 'rv-pop rv-edit';
+  pop.innerHTML = `<div class="rv-pop-h"><span class="rv-ic">${RV_FLAG}</span><b>Revisit later</b><span class="rv-meta">Page ${pi + 1}</span></div>`;
+  const ta = document.createElement('textarea'); ta.placeholder = "What don't you understand here? (optional)"; ta.value = a.note || ''; ta.dir = 'auto';
+  pop.appendChild(ta);
+  const acts = document.createElement('div'); acts.className = 'rv-pop-acts';
+  const done = (save) => {
+    if (RV.editDone !== done) return; RV.editDone = null;
+    pop.remove(); document.removeEventListener('pointerdown', outside, true);
+    const v = ta.value.trim();
+    if (save && v !== (a.note || '')) { if (!isNew) pushUndo(); a.note = v; redraw(pi); markDirty(); }
+    if (isNew) toast('Marked to revisit — find it in the ⚑ panel');
+    rvRefresh();
+  };
+  const skip = document.createElement('button'); skip.className = 'btn small'; skip.textContent = isNew ? 'Skip' : 'Cancel'; skip.onclick = () => done(false);
+  const ok = document.createElement('button'); ok.className = 'btn small primary'; ok.textContent = 'Save'; ok.onclick = () => done(true);
+  acts.append(skip, ok); pop.appendChild(acts);
+  RV.editDone = done;
+  ta.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); done(true); }
+    else if (e.key === 'Escape') { e.preventDefault(); done(false); }
+  });
+  const outside = (e) => { if (!pop.contains(e.target)) done(true); };
+  setTimeout(() => document.addEventListener('pointerdown', outside, true), 0);
+  pop.addEventListener('pointerdown', (e) => e.stopPropagation());
+  rvPlacePop(pop, P, a);
+  setTimeout(() => ta.focus({ preventScroll: true }), 0);
+}
+function rvSetDone(pi, a, v) { pushUndo(); if (v) a.done = true; else delete a.done; redraw(pi); markDirty(); toast(v ? 'Marked as understood ✓' : 'Back on your revisit list'); }
+function rvDelete(pi, a) { pushUndo(); removeAnnot(pi, a); toast('Revisit mark removed'); }
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('.rv-pop') && !e.target.closest('.rv-flag')) rvClosePop(); }, true);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') rvClosePop(); }, true);
+document.addEventListener('scroll', (e) => { if (e.target && e.target.classList && e.target.classList.contains('pages')) rvClosePop(); }, { passive: true, capture: true });
+
+/* ---------- index (one small synced entry per file) ---------- */
+function rvEntries(D) {
+  const out = [];
+  D.annots.forEach((l, pi) => { for (const a of l || []) if (a.type === 'revisit') out.push({ i: a.id, p: pi, k: a.kind || 'text', r: bbox(a).map((v) => Math.round(v)), s: (a.snip || '').slice(0, 120), n: (a.note || '').slice(0, 400), c: a.created || 0, d: a.done ? 1 : 0 }); });
+  return out;
+}
+const RV_ENC = new TextEncoder();
+// UserProperties allow ~9 KB per value: shorten texts (never the marks themselves) until it fits.
+function rvFit(obj) {
+  const size = (o) => { const js = JSON.stringify(o); return [js, RV_ENC.encode(JSON.stringify({ v: js, t: 1e13, d: 'x'.repeat(24) })).length]; };
+  let [js, n] = size(obj);
+  const steps = [['n', 150], ['s', 50], ['n', 60], ['s', 0], ['n', 20], ['n', 0]];
+  for (const [f, len] of steps) {
+    if (n <= 8400) break;
+    obj = { ...obj, m: obj.m.map((e) => ({ ...e, [f]: e[f].slice(0, len) })) };
+    [js, n] = size(obj);
+  }
+  while (n > 8400 && obj.m.length > 1) { // last resort: drop understood ones, then the oldest
+    const m = obj.m.slice(); const di = m.findIndex((e) => e.d); m.splice(di >= 0 ? di : 0, 1);
+    obj = { ...obj, m }; [js, n] = size(obj);
+  }
+  return js;
+}
+function rvSyncDoc(D) {
+  if (!D || D === EMPTY || !D.fileId || D.closed || !D.annots || !D.pages.length) return;
+  const m = rvEntries(D); const k = rvKey(D.fileId); const prev = localStorage.getItem(k);
+  if (!m.length) { if (prev != null) localStorage.removeItem(k); rvRefresh(); return; }
+  const js = rvFit({ f: D.name || '', m });
+  if (js !== prev) localStorage.setItem(k, js);
+  rvRefresh();
+}
+function rvSched(D) {
+  if (!D || D === EMPTY) return;
+  clearTimeout(RV.timers.get(D)); RV.timers.set(D, setTimeout(() => { RV.timers.delete(D); rvSyncDoc(D); }, 700));
+}
+function rvAll() {
+  const out = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i); if (!k || !k.startsWith('fp_rv_')) continue;
+    try { const o = JSON.parse(localStorage.getItem(k)); if (o && Array.isArray(o.m) && o.m.length) out.push({ fileId: k.slice(6), name: o.f || 'Untitled', m: o.m }); } catch {}
+  }
+  return out;
+}
+
+/* ---------- jumping there (opens the file if it is closed) ---------- */
+function rvGo(fileId, id, act) {
+  RV.pending = { fileId, id, act, t: Date.now() };
+  if (innerWidth <= 700) rvToggle(false);
+  const D = DOCS.find((d) => d.fileId === fileId);
+  if (!(D && D === S && !$('#viewer').classList.contains('hidden'))) {
+    if (location.hash === '#/f/' + fileId) openFile(fileId); else location.hash = '#/f/' + fileId;
+  }
+  clearInterval(RV.poll);
+  RV.poll = setInterval(() => {
+    if (!RV.pending || Date.now() - RV.pending.t > 90000) { clearInterval(RV.poll); RV.pending = null; return; }
+    if (S && S.fileId === RV.pending.fileId && S.loaded && !S.loading && S.pages.length && S.doc) rvAfterLoad(S);
+  }, 150);
+}
+function rvAfterLoad(D) {
+  const pd = RV.pending;
+  if (!pd || pd.fileId !== D.fileId || D !== S || !D.pages.length) return;
+  RV.pending = null; clearInterval(RV.poll);
+  const f = rvFind(D, pd.id);
+  if (!f) { toast('That mark is no longer in this file'); rvSyncDoc(D); return; }
+  const { pi, a } = f; const P = D.pages[pi];
+  if (S.tool !== 'pointer') setTool('pointer');
+  if (a.kind === 'page') scrollToPage(pi);
+  else {
+    const [x0, y0] = bbox(a);
+    D.el.scrollTop = P.el.offsetTop + y0 * D.scale - D.el.clientHeight / 3;
+    const x = P.el.offsetLeft + x0 * D.scale;
+    if (x < D.el.scrollLeft || x > D.el.scrollLeft + D.el.clientWidth - 40) D.el.scrollLeft = Math.max(0, x - 60);
+  }
+  $('#pageinput').value = pi + 1;
+  if (pd.act === 'done' || pd.act === 'undo') { if (!D.readOnly) rvSetDone(pi, a, pd.act === 'done'); }
+  else if (pd.act === 'del') { if (!D.readOnly) rvDelete(pi, a); return; }
+  setTimeout(() => rvPulse(a), 120);
+}
+
+/* ---------- the ⚑ panel ---------- */
+function rvToggle(on) {
+  RV.open = on == null ? !RV.open : !!on;
+  localStorage.setItem('fp_rvopen', RV.open ? '1' : '0');
+  if (RV.open && typeof closeWeb === 'function' && !$('#webpanel').classList.contains('hidden')) closeWeb();
+  rvPlace(); rvRefresh(); refitSoon();
+}
+function rvPlace() {
+  const p = document.getElementById('rvpanel'); if (!p) return;
+  const scr = document.body.dataset.screen;
+  const float = scr === 'browser';
+  const host = float ? document.getElementById('browser') : document.querySelector('#viewer .viewbody');
+  if (host && p.parentNode !== host) host.appendChild(p);
+  p.classList.toggle('float', float);
+  p.classList.toggle('hidden', !(RV.open && (scr === 'viewer' || scr === 'browser')));
+  for (const id of ['btn-revisit', 'btn-revisit2']) { const b = document.getElementById(id); if (b) b.classList.toggle('active', RV.open); }
+}
+let rvT = 0;
+function rvRefresh() { clearTimeout(rvT); rvT = setTimeout(rvRenderPanel, 60); }
+function rvRenderPanel() {
+  const all = rvAll();
+  const todo = all.reduce((n, f) => n + f.m.filter((e) => !e.d).length, 0);
+  for (const id of ['rv-badge', 'rv-badge2']) { const el = document.getElementById(id); if (el) { el.textContent = todo > 99 ? '99+' : todo; el.classList.toggle('hidden', !todo); } }
+  document.querySelectorAll('#rvpanel [data-rvtab]').forEach((b) => b.classList.toggle('on', b.dataset.rvtab === RV.tab));
+  const body = document.getElementById('rv-body'); if (!body || !RV.open) return;
+  const done = RV.tab === 'done';
+  const groups = all.map((f) => ({ ...f, items: f.m.filter((e) => !!e.d === done).sort((p, q) => p.p - q.p || p.r[1] - q.r[1]) })).filter((f) => f.items.length);
+  groups.sort((g, h) => Math.max(...h.items.map((e) => e.c)) - Math.max(...g.items.map((e) => e.c)));
+  const wrap = document.createElement('div'); wrap.className = 'rv-list';
+  if (!groups.length) {
+    wrap.innerHTML = done
+      ? '<div class="sb-empty">Nothing here yet.<br>Marks you tick as <b>✓ Understood</b> move here.</div>'
+      : '<div class="sb-empty">Nothing to revisit. 🎉<br><br>To mark something you don\'t understand yet: select text → <b>Revisit</b>, drag an area with the <b>Snip</b> tool, or right-click (long-press) a page → <b>Revisit this page later</b>.</div>';
+  }
+  for (const g of groups) {
+    const gh = document.createElement('div'); gh.className = 'rv-file';
+    const nm = document.createElement('span'); nm.className = 'rv-fname'; nm.textContent = g.name.replace(/\.pdf$/i, ''); nm.title = g.name;
+    const cnt = document.createElement('span'); cnt.className = 'rv-count'; cnt.textContent = g.items.length;
+    const more = document.createElement('button'); more.className = 'rv-more'; more.title = 'More'; more.textContent = '⋯';
+    more.onclick = (e) => { e.stopPropagation(); const r = more.getBoundingClientRect(); showCtx(r.left, r.bottom + 2, [
+      { icon: ICON.note, label: 'Open file', run: () => { location.hash = '#/f/' + g.fileId; if (innerWidth <= 700) rvToggle(false); } },
+      { icon: ICON.trash, label: 'Remove this file from the list', danger: true, run: () => { localStorage.removeItem(rvKey(g.fileId)); rvRefresh(); toast('Removed from the list (the marks stay in the PDF and come back when you open it)', 4200); } },
+    ]); };
+    gh.append(nm, cnt, more); wrap.appendChild(gh);
+    for (const e of g.items) {
+      const row = document.createElement('div'); row.className = 'rv-row' + (e.d ? ' done' : '');
+      const ic = document.createElement('span'); ic.className = 'rv-ic' + (e.d ? ' done' : ''); ic.innerHTML = RV_FLAG;
+      const main = document.createElement('div'); main.className = 'rv-main';
+      const t = document.createElement('div'); t.className = 'rv-t' + (e.n ? '' : ' snip');
+      t.textContent = e.n || (e.s ? '“' + e.s + '”' : (e.k === 'page' ? 'Whole page' : 'Marked area')); t.dir = 'auto';
+      main.appendChild(t);
+      if (e.n && e.s) { const s2 = document.createElement('div'); s2.className = 'rv-s'; s2.textContent = '“' + e.s + '”'; s2.dir = 'auto'; main.appendChild(s2); }
+      const meta = document.createElement('div'); meta.className = 'rv-m';
+      meta.textContent = 'Page ' + (e.p + 1) + (e.k === 'page' ? ' (whole page)' : '') + (e.c ? ' · ' + rvDate(e.c) : '');
+      main.appendChild(meta);
+      const acts = document.createElement('div'); acts.className = 'rv-acts';
+      const ab = (html, title, act, cls = '') => { const b = document.createElement('button'); b.className = 'rv-a ' + cls; b.innerHTML = html; b.title = title; b.onclick = (ev) => { ev.stopPropagation(); rvGo(g.fileId, e.i, act); }; acts.appendChild(b); };
+      ab(e.d ? '↺' : '✓', e.d ? 'Not yet — back to the revisit list' : 'Mark as understood', e.d ? 'undo' : 'done', 'ok');
+      ab('<svg viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg>', 'Delete this mark', 'del', 'del');
+      row.append(ic, main, acts);
+      row.onclick = () => rvGo(g.fileId, e.i, null);
+      wrap.appendChild(row);
+    }
+  }
+  const st = body.scrollTop; body.replaceChildren(wrap); body.scrollTop = st;
+}
+(function initRevisit() {
+  const p = document.getElementById('rvpanel'); if (!p) return;
+  for (const id of ['btn-revisit', 'btn-revisit2']) { const b = document.getElementById(id); if (b) b.onclick = () => rvToggle(); }
+  $('#rv-close').onclick = () => rvToggle(false);
+  p.querySelectorAll('[data-rvtab]').forEach((b) => b.onclick = () => { RV.tab = b.dataset.rvtab; rvRenderPanel(); });
+  addEventListener('storage', (e) => { if (e.key && e.key.startsWith('fp_rv_')) rvRefresh(); });
+  rvPlace(); rvRefresh();
+  window.__RV = RV; window.__rvAll = rvAll; window.__rvGo = rvGo; window.__rvAddPage = rvAddPage; window.__rvAddArea = rvAddArea;
+})();
+
 /* ============================== Demo / boot ============================== */
 async function openDemo() {
   if (location.hash.startsWith('#demo2')) { await openFile('demo'); await openFile('demo2'); return; }
@@ -3118,6 +3443,7 @@ const WEB = { q: '', tab: localStorage.getItem('fp_web_tab') || 'article', seq: 
 const WIKI = 'https://en.wikipedia.org';
 function webEl() { return $('#webpanel'); }
 function openWeb(q) {
+  if (RV.open && innerWidth < 1400) rvToggle(false);
   const wp = webEl(); wp.classList.remove('hidden');
   try { const w = +localStorage.getItem('fp_web_w'); if (w >= 280) wp.style.width = w + 'px'; } catch {}
   $('#web-q').value = q; WEB.q = q; webTab(WEB.tab); refitSoon();
@@ -3393,7 +3719,7 @@ async function checkUpdate() {
   } catch {}
 }
 function busyHere() {
-  return DOCS.some((d) => d.dirty || d.saving || d.loading) || (S && S.editing) || !$('#note-pop').classList.contains('hidden')
+  return DOCS.some((d) => d.dirty || d.saving || d.loading) || (S && S.editing) || !$('#note-pop').classList.contains('hidden') || !!document.querySelector('.rv-edit')
     || (document.activeElement && /INPUT|TEXTAREA/.test(document.activeElement.tagName));
 }
 function applyUpdate() {

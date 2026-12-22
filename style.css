@@ -413,3 +413,68 @@ svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 .pgdlg-btns{display:flex;justify-content:flex-end;gap:8px;margin-top:4px}
 .fname{cursor:text}.fname:hover{text-decoration:underline dotted}
 .fname-in{font:inherit;font-weight:600;width:100%;min-width:140px;border:1px solid var(--accent);border-radius:6px;padding:2px 6px;background:var(--bg,#fff);color:inherit}
+
+/* ---------- Revisit later (v31) ---------- */
+.rv-btn{position:relative}
+.rv-badge{position:absolute;top:1px;right:0;min-width:15px;height:15px;padding:0 4px;border-radius:8px;background:#f59e0b;color:#fff;font-size:10px;font-weight:700;line-height:15px;text-align:center;pointer-events:none}
+.btn.rv-btn .rv-badge{position:static;display:inline-block;margin-left:6px;vertical-align:1px}
+.rv-badge.hidden{display:none}
+.page .rv-box{position:absolute;border:2px dashed #f59e0b;border-radius:4px;pointer-events:none;background:rgba(245,158,11,.06)}
+.page .rv-box.page{border-width:3px;background:none;border-radius:6px}
+.page .rv-box.done{border-color:rgba(34,160,90,.55);background:none;border-width:1.5px}
+.page .rv-box.pulse{animation:rvpulse 2.4s ease-out}
+@keyframes rvpulse{0%,40%,80%{box-shadow:0 0 0 0 rgba(245,158,11,.9);background:rgba(245,158,11,.28)}20%,60%{box-shadow:0 0 0 10px rgba(245,158,11,0);background:rgba(245,158,11,.1)}100%{box-shadow:none}}
+.rv-flag{position:absolute;top:-11px;right:-11px;width:22px;height:22px;border-radius:50%;border:0;padding:0;background:#f59e0b;color:#fff;display:flex;align-items:center;justify-content:center;pointer-events:auto;cursor:pointer;box-shadow:0 1px 4px rgba(0,0,0,.3)}
+.rv-box.page .rv-flag{top:6px;right:6px;width:26px;height:26px}
+.rv-box.done .rv-flag{background:#22a05a;opacity:.75}
+.rv-flag svg{width:13px;height:13px;fill:#fff;stroke:#fff;stroke-width:2;stroke-linejoin:round}
+.rv-flag:hover{transform:scale(1.12)}
+.rv-ic{display:inline-flex;width:20px;height:20px;border-radius:50%;background:#f59e0b;align-items:center;justify-content:center;flex:none}
+.rv-ic.done{background:#22a05a}
+.rv-ic svg{width:11px;height:11px;fill:#fff;stroke:#fff;stroke-width:2;stroke-linejoin:round}
+.rv-pop{position:fixed;z-index:40;width:min(300px,calc(100vw - 16px));background:var(--card,#fff);color:var(--text);border:1px solid var(--line);border-top:3px solid #f59e0b;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.2);padding:10px 12px;font-size:13.5px}
+.rv-pop-h{display:flex;align-items:center;gap:7px;margin-bottom:8px}
+.rv-pop-h .rv-meta{margin-left:auto;color:var(--muted);font-size:12px}
+.rv-pop-note{white-space:pre-wrap;line-height:1.5;unicode-bidi:plaintext;text-align:start;max-height:40vh;overflow:auto}
+.rv-pop-note.empty{color:var(--muted);font-style:italic}
+.rv-pop-snip{margin-top:6px;color:var(--muted);font-size:12.5px;line-height:1.4;max-height:5.6em;overflow:hidden;unicode-bidi:plaintext}
+.rv-pop-acts{display:flex;gap:6px;justify-content:flex-end;margin-top:10px;flex-wrap:wrap}
+.rv-pop-acts .btn.danger{color:#c62828;margin-right:auto}
+.rv-edit textarea{width:100%;box-sizing:border-box;height:84px;resize:vertical;border:1px solid var(--line);border-radius:8px;padding:7px 9px;font:inherit;font-size:14px;line-height:1.5;background:var(--bg);color:var(--text);caret-color:var(--text);outline:none;unicode-bidi:plaintext}
+.rv-edit textarea:focus{border-color:#f59e0b}
+.rv-edit textarea::placeholder{color:var(--muted)}
+.rvpanel{position:relative;width:330px;flex:none;display:flex;flex-direction:column;min-height:0;background:var(--card,#fff);border-left:1px solid var(--line);color:var(--text)}
+.rvpanel.hidden{display:none}
+.rvpanel.float{position:fixed;right:0;top:38px;bottom:0;z-index:24;box-shadow:-6px 0 22px rgba(0,0,0,.18)}
+.rv-head{display:flex;align-items:center;padding:8px 8px 4px 12px}
+.rv-title{display:flex;align-items:center;gap:7px;font-weight:700;font-size:14.5px;flex:1}
+.rv-title svg{width:17px;height:17px;fill:#f59e0b;stroke:#f59e0b;stroke-width:2;stroke-linejoin:round}
+.rv-tabs{padding:0 10px}
+.rv-tabs .seg button{padding:5px 0}
+.rv-body{flex:1;overflow:auto;padding:0 0 24px}
+.rv-file{display:flex;align-items:center;gap:6px;padding:12px 10px 4px 12px;font-size:12px;font-weight:700;color:var(--muted);text-transform:none;position:sticky;top:0;background:var(--card,#fff);z-index:1}
+.rv-fname{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rv-count{background:var(--bg);border-radius:8px;padding:0 6px;font-weight:600}
+.rv-more{border:0;background:none;color:var(--muted);font-size:16px;line-height:1;padding:2px 6px;border-radius:6px;cursor:pointer}
+.rv-more:hover{background:var(--bg)}
+.rv-row{display:flex;gap:9px;align-items:flex-start;padding:8px 8px 8px 12px;cursor:pointer;border-radius:8px;margin:1px 4px}
+.rv-row:hover{background:var(--bg)}
+.rv-row .rv-ic{margin-top:1px}
+.rv-main{flex:1;min-width:0}
+.rv-t{font-size:13.5px;line-height:1.4;overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;unicode-bidi:plaintext;text-align:start}
+.rv-t.snip{color:var(--muted);font-style:italic}
+.rv-s{font-size:12px;color:var(--muted);margin-top:2px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;unicode-bidi:plaintext}
+.rv-m{font-size:11.5px;color:var(--muted);margin-top:3px}
+.rv-row.done .rv-t{text-decoration:line-through;text-decoration-color:rgba(127,127,127,.5)}
+.rv-acts{display:flex;gap:2px;opacity:.55}
+.rv-row:hover .rv-acts{opacity:1}
+.rv-a{width:28px;height:28px;border:0;background:none;border-radius:7px;cursor:pointer;color:var(--text);font-size:15px;display:flex;align-items:center;justify-content:center;padding:0}
+.rv-a svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2}
+.rv-a.ok:hover{background:rgba(34,160,90,.15);color:#1d8a4c}
+.rv-a.del:hover{background:rgba(198,40,40,.12);color:#c62828}
+@media (hover:none){.rv-acts{opacity:1}.rv-a{width:34px;height:34px}}
+@media (max-width:1100px){.rvpanel{width:290px}}
+@media (max-width:700px){
+  .rvpanel,.rvpanel.float{position:fixed;left:0;right:0;top:38px;bottom:0;width:auto;z-index:35;border-left:0}
+  .btn.rv-btn{padding:5px 9px}
+}
